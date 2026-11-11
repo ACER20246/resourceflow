@@ -75,4 +75,10 @@ public interface ReservationService {
      * 完成预约，用户主动结束使用；标记完成后名额不再回补。
      */
     ReservationVO completeReservation(Long reservationId, Long aLong, boolean admin);
+
+    /**
+     * 检查用户是否已经在该时间段的预约列表
+     * @return true 如果用户已经在预约列表中，false 否则
+     */
+    boolean isUserInReservation(Long userId, Long slotId);
 }

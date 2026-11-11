@@ -7,15 +7,17 @@
 - 成功与错误响应统一为：
 
 ```json
-{"code":200,"message":"success","data":{},"traceId":"a1b2c3d4"}
+{"code":"200","message":"success","data":{},"traceId":"a1b2c3d4"}
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `code` | integer | 200 成功；400 参数/业务冲突；401 未认证；403 无权限；404 不存在 |
+| `code` | string | 业务码。成功固定为 `"200"`；失败为业务错误码（如 `COMMON_0001`、`WAITLIST_4002`），不表示 HTTP 状态码 |
 | `message` | string | 结果消息 |
 | `data` | object/array/null | 响应数据 |
 | `traceId` | string | 请求追踪 ID |
+
+HTTP 状态码由响应状态行表达（200/400/401/403/404/409/500），与 `code` 各司其职：状态码用于传输层与网关判断，`code` 用于区分具体业务原因。
 
 ## 用户注册与登录
 
@@ -198,4 +200,4 @@
 
 - 预约状态：`CONFIRMED` 已确认、`CANCELLED` 已取消、`COMPLETED` 已完成。
 - 候补状态：`WAITING` 排队中、`PROMOTED` 已递补、`CANCELLED` 已取消、`EXPIRED` 已失效。
-- 错误响应示例：`{"code":400,"message":"预约时间段已被占用","data":null,"traceId":"a1b2c3d4"}`。参数错误、并发冲突及业务失败均使用统一响应结构。
+- 错误响应示例：`{"code":"RESERVATION_3005","message":"该时段与已有预约冲突","data":null,"traceId":"a1b2c3d4"}`。参数错误、并发冲突及业务失败均使用统一响应结构，`code` 取自 `ErrorCode` 枚举。

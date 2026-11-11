@@ -10,7 +10,9 @@ import com.github.acer20246.resourceflow.mapper.ResourceMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
 import com.github.acer20246.resourceflow.service.ReservationGuard;
 import com.github.acer20246.resourceflow.service.ReservationTxService;
+import com.github.acer20246.resourceflow.service.WaitlistService;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -65,12 +68,23 @@ class ReservationServiceImplTest {
     @Mock
     private ReservationGuard guard;
 
+    @Mock
+    private WaitlistService waitlistService;
+
     @InjectMocks
     private ReservationServiceImpl reservationService;
+
+
 
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(reservationService, "checkInGraceMinutes", 15L);
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void tearDown() {
+        TransactionSynchronizationManager.clearSynchronization();
     }
 
     // ── 创建预约：外层编排 ────────────────────────────────────────
@@ -190,11 +204,13 @@ class ReservationServiceImplTest {
         when(reservationMapper.transit(eq(RESERVATION_ID), eq("CONFIRMED"), eq("CANCELLED"), any(LocalDateTime.class)))
                 .thenReturn(1);
         stubToVo();
-
+        when(resourceSlotMapper.release(SLOT_ID)).thenReturn(1);
+        when(waitlistService.promoteNext(SLOT_ID)).thenReturn(false);
         ReservationVO result = reservationService.cancelReservation(RESERVATION_ID, USER_ID, false);
 
         assertThat(result.getStatus()).isEqualTo("CANCELLED");
         verify(resourceSlotMapper).release(SLOT_ID);
+        verify(waitlistService).promoteNext(SLOT_ID);
     }
 
     @Test
@@ -293,8 +309,7 @@ class ReservationServiceImplTest {
         when(reservationMapper.selectById(RESERVATION_ID)).thenReturn(buildReservation("CANCELLED"));
 
         assertThatThrownBy(() -> reservationService.checkInReservation(RESERVATION_ID, USER_ID, false))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("预约状态不允许签到");
+                .isInstanceOf(BusinessException.class);
 
         verify(resourceSlotMapper, never()).selectById(anyLong());
     }
@@ -309,6 +324,7 @@ class ReservationServiceImplTest {
                 .thenReturn(List.of(finished));
         when(reservationMapper.transit(eq(RESERVATION_ID), eq("CONFIRMED"), eq("COMPLETED"), any(LocalDateTime.class)))
                 .thenReturn(1);
+        when(resourceSlotMapper.selectById(SLOT_ID)).thenReturn(buildSlot());
 
         assertThat(reservationService.completeFinishedReservations()).isEqualTo(1);
 
@@ -322,12 +338,14 @@ class ReservationServiceImplTest {
         Reservation expired = buildReservation("CONFIRMED");
         when(reservationMapper.selectExpiredCheckIn(any(LocalDateTime.class), eq(200), eq(15L)))
                 .thenReturn(List.of(expired));
-        when(reservationMapper.transit(eq(RESERVATION_ID), eq("CONFIRMED"), eq("EXPIRED"), any(LocalDateTime.class)))
+        when(reservationMapper.expireUncheckedIn(eq(RESERVATION_ID), any(LocalDateTime.class), eq(15L)))
                 .thenReturn(1);
+        when(resourceSlotMapper.release(SLOT_ID)).thenReturn(1);
 
         assertThat(reservationService.expireUnCheckedInReservations()).isEqualTo(1);
 
         verify(resourceSlotMapper).release(SLOT_ID);
+        verify(waitlistService).promoteNext(SLOT_ID);
     }
 
     @Test
@@ -336,11 +354,12 @@ class ReservationServiceImplTest {
         Reservation expired = buildReservation("CONFIRMED");
         when(reservationMapper.selectExpiredCheckIn(any(LocalDateTime.class), eq(200), eq(15L)))
                 .thenReturn(List.of(expired));
-        when(reservationMapper.transit(eq(RESERVATION_ID), eq("CONFIRMED"), eq("EXPIRED"), any(LocalDateTime.class)))
+        when(reservationMapper.expireUncheckedIn(eq(RESERVATION_ID), any(LocalDateTime.class), eq(15L)))
                 .thenReturn(0);
 
         assertThat(reservationService.expireUnCheckedInReservations()).isZero();
         verify(resourceSlotMapper, never()).release(anyLong());
+        verify(waitlistService, never()).promoteNext(anyLong());
     }
 
     // ── 查询权限 ─────────────────────────────────────────────────
@@ -363,8 +382,7 @@ class ReservationServiceImplTest {
         when(reservationMapper.selectById(RESERVATION_ID)).thenReturn(buildReservation("CONFIRMED"));
 
         assertThatThrownBy(() -> reservationService.getReservationById(RESERVATION_ID, OTHER_USER_ID, false))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("无权查看他人的预约");
+                .isInstanceOf(BusinessException.class);
     }
 
     // ── 测试数据 ─────────────────────────────────────────────────

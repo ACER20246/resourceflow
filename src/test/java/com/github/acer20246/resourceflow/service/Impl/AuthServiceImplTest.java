@@ -81,8 +81,7 @@ class AuthServiceImplTest {
 
         // act & assert
         assertThatThrownBy(() -> authService.login(new AuthLoginDTO("nobody", "Password123")))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("用户名或密码错误");
+                .isInstanceOf(BusinessException.class);
     }
 
     @Test

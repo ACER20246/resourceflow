@@ -30,4 +30,12 @@
           AND reserved_count &gt; 0
     </update>
 
+    <!-- 时段行锁查询 -->
+    <select id="selectByIdForUpdate" resultType="com.github.acer20246.resourceflow.entity.ResourceSlot">
+        SELECT *
+        FROM resource_slot
+        WHERE slot_id = #{slotId}
+        FOR UPDATE
+    </select>
+
 </mapper>

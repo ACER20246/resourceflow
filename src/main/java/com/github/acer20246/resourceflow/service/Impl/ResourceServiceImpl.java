@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.ResourceDTO;
@@ -80,7 +81,7 @@ public class ResourceServiceImpl implements ResourceService {
 
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
-            throw new BusinessException("资源不存在");
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         validateResource(resourceDTO);
         validateCategoryId(resourceDTO.getCategoryId());
@@ -97,7 +98,7 @@ public class ResourceServiceImpl implements ResourceService {
     public void deleteResource(Long resourceId) {
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
-            throw new BusinessException("资源不存在");
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         resourceMapper.deleteById(resourceId);
     }
@@ -137,7 +138,7 @@ public class ResourceServiceImpl implements ResourceService {
     private void validateCategoryId(Long CategoryId) {
         Category category = categoryMapper.selectById(CategoryId);
         if (category == null) {
-            throw new BusinessException("分类不存在");
+            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
     }
 

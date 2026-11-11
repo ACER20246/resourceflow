@@ -73,4 +73,8 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .slots(resourceSlotMapper.selectList(wrapper))
                 .build();
     }
+    public ResourceSlot getSlotById(Long slotId) {
+        log.info("获取资源时段通过时段ID: {}", slotId);
+        return resourceSlotMapper.selectById(slotId);
+    }
 }

@@ -1,6 +1,7 @@
 package com.github.acer20246.resourceflow.entity;
 
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.github.acer20246.resourceflow.vo.WaitListDetailVO;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;

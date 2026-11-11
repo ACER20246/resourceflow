@@ -136,7 +136,7 @@ try {
         prev.getResponseDataAsString()
     )
 
-    if (body.code != 200 || body.data?.reservationId == null) {
+    if (body.code != '200' || body.data?.reservationId == null) {
         AssertionResult.setFailure(true)
         AssertionResult.setFailureMessage(
             &quot;预约失败：code=${body.code}, message=${body.message}&quot;

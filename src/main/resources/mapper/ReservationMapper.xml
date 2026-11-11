@@ -51,9 +51,9 @@
 
     <update id="expireUncheckedIn">
         UPDATE reservation r join resource_slot s on r.slot_id = s.slot_id
-        SET status = 'EXPIRED',expired_at = #{now}
+        SET r.status = 'EXPIRED',r.expired_at = #{now}
         WHERE reservation_id = #{reservationId}
-          AND status = 'CONFIRMED'
+          AND r.status = 'CONFIRMED'
           AND checked_in_at IS NULL
           AND TIMESTAMP(s.slot_date, s.start_time) &lt;= DATE_SUB(#{now}, INTERVAL #{graceMinutes} MINUTE)
     </update>

@@ -5,6 +5,8 @@ import com.github.acer20246.resourceflow.entity.User;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
+
 @Mapper
 public interface UserMapper extends BaseMapper<User> {
     /**

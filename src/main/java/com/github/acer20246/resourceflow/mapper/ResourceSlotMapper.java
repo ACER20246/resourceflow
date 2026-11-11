@@ -25,4 +25,12 @@ public interface ResourceSlotMapper extends BaseMapper<ResourceSlot> {
      * @return 影响行数
      */
     int release(@Param("slotId") Long slotId);
+
+    /**
+     * 时段行锁查询
+     * @param slotId 时间段 ID
+     * @return 查询到的资源时段信息
+     */
+    ResourceSlot selectByIdForUpdate(@Param("slotId") Long slotId);
+
 }

@@ -1,6 +1,8 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.dto.CategoryDTO;
 import com.github.acer20246.resourceflow.entity.Category;
 import com.github.acer20246.resourceflow.entity.Resource;
@@ -34,7 +36,7 @@ public class CategoryServiceImpl implements CategoryService {
         Long duplicateCount = categoryMapper.selectCount(new LambdaQueryWrapper<Category>()
                 .eq(Category::getName, categoryDTO.getName()));
         if (duplicateCount > 0) {
-            throw new RuntimeException("分类名称已存在");
+            throw new BusinessException(ErrorCode.CATEGORY_NAME_EXISTS);
         }
         Category category = new Category();
         BeanUtils.copyProperties(categoryDTO, category);
@@ -48,7 +50,7 @@ public class CategoryServiceImpl implements CategoryService {
     public void update(Long categoryId, CategoryDTO categoryDTO) {
         Category category = categoryMapper.selectById(categoryId);
         if (category == null) {
-            throw new RuntimeException("分类不存在");
+            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
         BeanUtils.copyProperties(categoryDTO, category);
         category.setUpdatedAt(LocalDateTime.now());
@@ -59,7 +61,7 @@ public class CategoryServiceImpl implements CategoryService {
     public void changeStatus(Long categoryId, Integer status) {
         Category category = categoryMapper.selectById(categoryId);
         if (category == null) {
-            throw new RuntimeException("分类不存在");
+            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
         category.setStatus(status == 1 ? "ENABLED" : "DISABLED");
         category.setUpdatedAt(LocalDateTime.now());
@@ -70,12 +72,12 @@ public class CategoryServiceImpl implements CategoryService {
     public void delete(Long categoryId) {
         Category category = categoryMapper.selectById(categoryId);
         if (category == null) {
-            throw new RuntimeException("分类不存在");
+            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
         List<Resource> resources = resourceMapper.selectList(new LambdaQueryWrapper<Resource>()
                 .eq(Resource::getCategoryId, categoryId));
         if (!resources.isEmpty()) {
-            throw new RuntimeException("分类下存在资源，无法删除");
+            throw new BusinessException(ErrorCode.CATEGORY_HAS_RESOURCES);
         }
         categoryMapper.deleteById(categoryId);
     }

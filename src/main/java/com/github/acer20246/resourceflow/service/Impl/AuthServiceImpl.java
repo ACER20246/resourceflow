@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.utils.JwtUtils;
 import com.github.acer20246.resourceflow.dto.AuthLoginDTO;
@@ -39,15 +40,15 @@ public class AuthServiceImpl implements AuthService {
         //处理各种问题
         if (user == null) {
             log.info("用户不存在: {}", username);
-            throw new BusinessException("用户名或密码错误");
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
         if (!passwordEncoder.matches(password, user.getPassword())) {
             log.info("密码错误: {}", username);
-            throw new BusinessException("用户名或密码错误");
+            throw new BusinessException(ErrorCode.AUTH_BAD_CREDENTIALS);
         }
         if("DISABLED".equals(user.getStatus())){
             log.info("用户被禁用: {}", username);
-            throw new BusinessException("用户已被禁用");
+            throw new BusinessException(ErrorCode.AUTH_USER_DISABLED);
         }
         String token = jwtUtils.createJWT(user.getUserId(), user.getRole());
         return AuthLoginVO.builder()
@@ -65,7 +66,7 @@ public class AuthServiceImpl implements AuthService {
         User user = new User();
         BeanUtils.copyProperties(registerDTO, user);
         if (authMapper.getByUsername(registerDTO.getUsername()) != null) {
-            throw new BusinessException("用户名已存在");
+            throw new BusinessException(ErrorCode.AUTH_USERNAME_EXISTS);
         }
         LocalDateTime now = LocalDateTime.now();
         user.setCreatedAt(now);

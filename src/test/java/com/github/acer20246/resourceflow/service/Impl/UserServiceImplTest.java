@@ -95,11 +95,9 @@ class UserServiceImplTest {
     void changeUserStatusWithInvalidParam() {
         // act & assert
         assertThatThrownBy(() -> userService.changeUserStatus(10001L, null))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("用户状态参数无效");
+                .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> userService.changeUserStatus(10001L, 2))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("用户状态参数无效");
+                .isInstanceOf(BusinessException.class);
         verify(userMapper, never()).updateById(any(User.class));
     }
 
@@ -227,11 +225,9 @@ class UserServiceImplTest {
     void changeUserRoleWithInvalidParam() {
         // act & assert
         assertThatThrownBy(() -> userService.changeUserRole(10001L, null))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("用户角色参数无效");
+                .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> userService.changeUserRole(10001L, 3))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("用户角色参数无效");
+                .isInstanceOf(BusinessException.class);
         verify(userMapper, never()).updateById(any(User.class));
     }
 

@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
@@ -17,6 +18,7 @@ import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
 import com.github.acer20246.resourceflow.service.ReservationGuard;
 import com.github.acer20246.resourceflow.service.ReservationService;
 import com.github.acer20246.resourceflow.service.ReservationTxService;
+import com.github.acer20246.resourceflow.service.WaitlistService;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +31,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+
+import static com.github.acer20246.resourceflow.common.enums.ErrorCode.RESERVATION_FORBIDDEN;
 
 /**
  * 预约服务实现。
@@ -52,6 +56,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final ResourceMapper resourceMapper;
     private final ReservationTxService reservationTxService;
     private final ReservationGuard guard;
+    private final WaitlistService waitlistService;
 
     /** PENDING 状态超时时间（分钟），超过后自动失效并回补名额。 */
     @Value("${resourceflow.reservation.pending-timeout-minutes:15}")
@@ -61,7 +66,7 @@ public class ReservationServiceImpl implements ReservationService {
     public ReservationVO getReservationById(Long reservationId, Long operatorId, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
         if (!admin && !Objects.equals(reservation.getUserId(), operatorId)) {
-            throw new BusinessException("无权查看他人的预约");
+            throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         return toVO(reservation);
     }
@@ -100,7 +105,7 @@ public class ReservationServiceImpl implements ReservationService {
         ReservationGuard.OccupyResult occupyResult = guard.tryOccupy(slotKey,slot.getBookingCapacity(),token);
         if(occupyResult==ReservationGuard.OccupyResult.FULL) {
             guard.clear(idemKey,token);
-            throw new BusinessException("该时段已约满，可加入候补");
+            throw new BusinessException(ErrorCode.RESERVATION_SLOT_FULL);
         }
         if(occupyResult==ReservationGuard.OccupyResult.ALREADY_OCCUPIED) {
             Reservation existing = findByRequestId(userId, dto.getRequestId());
@@ -114,6 +119,7 @@ public class ReservationServiceImpl implements ReservationService {
             guard.markDone(idemKey,vo.getReservationId());
             return vo;
         }catch (RuntimeException e) {
+            log.error("创建预约失败", e);
             guard.release(slotKey,token);
             guard.clear(idemKey,token);
             throw e;
@@ -148,10 +154,10 @@ public class ReservationServiceImpl implements ReservationService {
     public ReservationVO cancelReservation(Long reservationId, Long operatorId, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
         if (!admin && !Objects.equals(reservation.getUserId(), operatorId)) {
-            throw new BusinessException("无权操作他人的预约");
+            log.error("无权操作他人的预约");
+            throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         applyTransition(reservation, ReservationStatus.CANCELLED);
-
         return toVO(requireReservation(reservationId));
     }
 
@@ -160,7 +166,8 @@ public class ReservationServiceImpl implements ReservationService {
     public ReservationVO changeStatus(Long reservationId, String targetStatus, Long operatorId, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
         if (!admin && !Objects.equals(reservation.getUserId(), operatorId)) {
-            throw new BusinessException("无权操作他人的预约");
+            log.error("无权操作他人的预约");
+            throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         applyTransition(reservation, ReservationStatus.of(targetStatus));
         return toVO(requireReservation(reservationId));
@@ -184,14 +191,16 @@ public class ReservationServiceImpl implements ReservationService {
     @Transactional(rollbackFor = Exception.class)
     public boolean checkInReservation(Long reservationId, Long operatorId,boolean admin) {
         Reservation reservation = requireReservation(reservationId);
+        log.info("预约签到: reservationId={}, userId={}", reservationId, operatorId);
         if (!Objects.equals(reservation.getStatus(), ReservationStatus.CONFIRMED.name())) {
-            throw new BusinessException("预约状态不允许签到");
+            throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         if(!Objects.equals(reservation.getUserId(),operatorId)&&!admin) {
-            throw new BusinessException("无权操作他人的预约");
+            log.error("无权操作他人的预约");
+            throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         if(reservation.getCheckedInAt() != null) {
-            throw new BusinessException("预约已签到");
+            throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         ResourceSlot slot = resourceSlotMapper.selectById(reservation.getSlotId());
         if(slot == null) {
@@ -220,7 +229,7 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BusinessException("预约状态不允许从 %s 流转到 %s".formatted(current.name(), target.name()));
         }
         if(!transit(reservation, target)) {
-            throw new BusinessException("预约状态已被并发修改，请刷新后重试");
+            throw new BusinessException(ErrorCode.RESERVATION_CONCURRENT_MODIFIED);
         }
     }
 
@@ -237,7 +246,12 @@ public class ReservationServiceImpl implements ReservationService {
             return false;
         }
         if (target.releasesCapacity()) {
-            resourceSlotMapper.release(reservation.getSlotId());
+            if(resourceSlotMapper.release(reservation.getSlotId())!=1) {;
+                throw new BusinessException("名额回补失败");
+            }
+            if(waitlistService.promoteNext(reservation.getSlotId()) == true ) {
+                log.info("已回补名额并提升候补用户: reservationId={}, slotId={}", reservation.getReservationId(), reservation.getSlotId());
+            }
         }
         ResourceSlot slot = resourceSlotMapper.selectById(reservation.getSlotId());
         if (slot == null) {
@@ -265,11 +279,12 @@ public class ReservationServiceImpl implements ReservationService {
                 .eq(Reservation::getRequestId, requestId)
                 .last("LIMIT 1"));
     }
+
     // 获取预约实体，若不存在则抛出异常
     private Reservation requireReservation(Long reservationId) {
         Reservation reservation = reservationMapper.selectById(reservationId);
         if (reservation == null) {
-            throw new BusinessException("预约不存在");
+            throw new BusinessException(ErrorCode.RESERVATION_NOT_FOUND);
         }
         return reservation;
     }
@@ -343,24 +358,31 @@ public class ReservationServiceImpl implements ReservationService {
         for (Reservation reservation : expired) {
             int rows = reservationMapper.expireUncheckedIn(reservation.getReservationId(), now, checkInGraceMinutes);
             if(rows==1){
-                resourceSlotMapper.release(reservation.getSlotId());
+                if (resourceSlotMapper.release(reservation.getSlotId()) != 1) {
+                    throw new BusinessException("回补预约名额失败");
+                }
+                waitlistService.promoteNext(reservation.getSlotId());
                 affected++;
             }
         }
         return affected;
     }
 
+    /**
+     * 完成预约
+     */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public ReservationVO completeReservation(Long reservationId, Long aLong, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
         if (!admin && !Objects.equals(reservation.getUserId(), aLong)) {
-            throw new BusinessException("无权操作他人的预约");
+            throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         if(!ReservationStatus.CONFIRMED.name().equals(reservation.getStatus())) {
-            throw new BusinessException("只有已确认的预约可以完成");
+            throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         if(!admin&&reservation.getCheckedInAt() == null) {
-            throw new BusinessException("未签到的预约无法完成");
+            throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         ResourceSlot slot = resourceSlotMapper.selectById(reservation.getSlotId());
         if(slot == null) {
@@ -378,5 +400,18 @@ public class ReservationServiceImpl implements ReservationService {
         applyTransition(reservation, ReservationStatus.COMPLETED);
         log.info("预约完成: reservationId={}, userId={}", reservationId, aLong);
         return toVO(requireReservation(reservationId));
+    }
+
+    /**
+     * 检查用户是否已经在该时间段的预约中
+     * @return true 如果用户已经在预约中，false 否则
+     */
+    @Override
+    public boolean isUserInReservation(Long userId, Long slotId) {
+        LambdaQueryWrapper<Reservation> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Reservation::getUserId, userId)
+                .eq(Reservation::getSlotId, slotId)
+                .eq(Reservation::getStatus, ReservationStatus.CONFIRMED.name());
+        return reservationMapper.selectCount(wrapper) > 0;
     }
 }
