@@ -2,9 +2,12 @@ package com.github.acer20246.resourceflow;
 
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
+import com.github.acer20246.resourceflow.dto.WaitlistDTO;
 import com.github.acer20246.resourceflow.service.ReservationGuard;
 import com.github.acer20246.resourceflow.service.ReservationService;
+import com.github.acer20246.resourceflow.service.WaitlistService;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
+import com.github.acer20246.resourceflow.vo.WaitlistVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +35,7 @@ import java.util.function.IntFunction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,6 +56,7 @@ class ReservationConcurrencyTest {
     private static final LocalDate SLOT_DATE = LocalDate.now().plusDays(1);
 
     @Autowired private ReservationService reservationService;
+    @Autowired private WaitlistService waitlistService;
     @Autowired private ReservationGuard guard;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private StringRedisTemplate redis;
@@ -60,6 +65,7 @@ class ReservationConcurrencyTest {
     void setUp() {
         // 顺序无所谓（1.sql 里没有外键），但从子到父删更安全
         jdbc.update("DELETE FROM reservation");
+        jdbc.update("DELETE FROM waitlist");
         jdbc.update("DELETE FROM resource_slot");
         jdbc.update("DELETE FROM resource");
         jdbc.update("DELETE FROM `user`");
@@ -117,6 +123,7 @@ class ReservationConcurrencyTest {
     @Test
     @DisplayName("同一 requestId 并发 10 次：只落 1 行，且返回同一个 reservationId")
     void sameRequestIdProducesSingleReservation() throws Exception {
+        jdbc.update("UPDATE resource_slot SET booking_capacity = 10 WHERE slot_id = ?", SLOT_ID);
         List<Attempt> attempts = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
             attempts.add(new Attempt(USER_ID_BASE, dto("same-req")));
@@ -131,6 +138,27 @@ class ReservationConcurrencyTest {
         for (ReservationVO vo : succeeded) {
             assertEquals(first, vo.getReservationId(), "幂等命中必须返回同一个预约");
         }
+    }
+
+    @Test
+    @DisplayName("闸门关闭 + 同一 requestId 并发 10 次：完全靠数据库唯一键兜底")
+    void sameRequestIdProducesSingleReservationWithGateOff() throws Exception {
+        ReflectionTestUtils.setField(guard, "enabled", false);
+        jdbc.update("UPDATE resource_slot SET booking_capacity = 10 WHERE slot_id = ?", SLOT_ID);
+
+        List<Attempt> attempts = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            attempts.add(new Attempt(USER_ID_BASE, dto("same-req-off")));
+        }
+
+        List<ReservationVO> succeeded = runAndCollect(attempts);
+
+        assertEquals(1, countActiveReservations(), "同一 requestId 只能产生 1 行");
+        assertEquals(1, countReserved(), "名额只允许被扣一次");
+        assertEquals(10, succeeded.size(), "降级时后到请求应命中 DB 幂等查询，而不是报错");
+        assertEquals(1, succeeded.stream().map(ReservationVO::getReservationId).distinct().count(),
+                "所有成功响应必须指向同一笔预约");
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(slotKey())), "降级时不应写 Redis");
     }
 
     @Test
@@ -158,6 +186,58 @@ class ReservationConcurrencyTest {
         ReservationVO vo = reservationService.createReservation(userId, dto("fail-req"));
         assertNotNull(vo.getReservationId());
         assertEquals(1, countActiveReservations());
+    }
+
+    @Test
+    @DisplayName("幂等重试：首次成功后时段开始，仍返回原预约")
+    void idempotentRetrySucceedsAfterSlotStarts() {
+        ReservationDTO request = dto("retry-after-start");
+        ReservationVO first = reservationService.createReservation(USER_ID_BASE, request);
+        jdbc.update("UPDATE resource_slot SET slot_date = ?, status = 'EXPIRED' WHERE slot_id = ?",
+                LocalDate.now().minusDays(1), SLOT_ID);
+
+        ReservationVO retry = reservationService.createReservation(USER_ID_BASE, request);
+
+        assertEquals(first.getReservationId(), retry.getReservationId());
+        assertEquals(1, countActiveReservations());
+    }
+
+    @Test
+    @DisplayName("候补幂等：取消后使用原 requestId 重试仍返回原候补")
+    void waitlistRetryReturnsCancelledRecord() {
+        jdbc.update("UPDATE resource_slot SET reserved_count = 1, status = 'FULL' WHERE slot_id = ?", SLOT_ID);
+        WaitlistDTO request = new WaitlistDTO(SLOT_ID, "waitlist-retry-1");
+        WaitlistVO first = waitlistService.joinWaitlist(request, USER_ID_BASE);
+        waitlistService.cancelWaitlist(first.getWaitlistId(), USER_ID_BASE);
+
+        WaitlistVO retry = waitlistService.joinWaitlist(request, USER_ID_BASE);
+
+        assertEquals(first.getWaitlistId(), retry.getWaitlistId());
+        assertEquals("CANCELLED", retry.getStatus());
+        Integer rows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM waitlist WHERE user_id = ? AND request_id = ?",
+                Integer.class, USER_ID_BASE, request.getRequestId());
+        assertEquals(1, rows);
+    }
+
+    @Test
+    @DisplayName("未签到过期：清空活跃键、回补计数并关闭时段")
+    void expireNoShowClosesSlotAndClearsActiveKey() {
+        jdbc.update("UPDATE resource_slot SET slot_date = ?, reserved_count = 1, status = 'FULL' WHERE slot_id = ?",
+                LocalDate.now().minusDays(1), SLOT_ID);
+        jdbc.update("INSERT INTO reservation(user_id, slot_id, request_id, active_key, status) "
+                        + "VALUES (?, ?, ?, ?, 'CONFIRMED')",
+                USER_ID_BASE, SLOT_ID, "expire-no-show", USER_ID_BASE + ":" + SLOT_ID);
+
+        assertEquals(1, reservationService.expireUnCheckedInReservations());
+
+        assertEquals("EXPIRED", jdbc.queryForObject(
+                "SELECT status FROM reservation WHERE slot_id = ?", String.class, SLOT_ID));
+        assertNull(jdbc.queryForObject(
+                "SELECT active_key FROM reservation WHERE slot_id = ?", String.class, SLOT_ID));
+        assertEquals("EXPIRED", jdbc.queryForObject(
+                "SELECT status FROM resource_slot WHERE slot_id = ?", String.class, SLOT_ID));
+        assertEquals(0, countReserved());
     }
 
     @RepeatedTest(5)

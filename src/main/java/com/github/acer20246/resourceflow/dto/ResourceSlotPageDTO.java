@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.dto;
 
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import jakarta.validation.constraints.AssertTrue;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -22,7 +23,7 @@ import java.util.Date;
 @NoArgsConstructor
 @AllArgsConstructor
 @Data
-public class ResourceSlotPageDTO {
+public class ResourceSlotPageDTO extends PageQuery {
     /** 研修室 ID，不传则查询全部研修室 */
     private Long resourceId;
     /** 开始时间下限（含），格式 HH:mm:ss */
@@ -34,18 +35,12 @@ public class ResourceSlotPageDTO {
     /** 预约日期，格式 yyyy-MM-dd */
     @DateTimeFormat(pattern = "yyyy-MM-dd")
     private LocalDate slotDate;
-    /** 页码，从 1 开始 */
-    private Integer page;
-    /** 每页记录数 */
-    private Integer pageSize;
     /** 时间段状态：AVAILABLE / FULL / DISABLED / EXPIRED */
-    private String status;
+    private ResourceSlotStatus status;
 
     /**
      * 校验时间区间是否合法，供 Bean Validation 使用。
-     *
      * <p>任一端为空时不校验，只有两端都传了才要求开始时间不晚于结束时间。</p>
-     *
      * @return 区间合法或无法判断时返回 true
      */
     @AssertTrue(message = "开始时间不能晚于结束时间")

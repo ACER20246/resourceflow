@@ -30,4 +30,44 @@
           AND reserved_count &gt; 0
     </update>
 
+    <!-- 未签到过期：回补占用计数，但时段已开始，不再开放预约或递补 -->
+    <update id="releaseExpired">
+        UPDATE resource_slot
+        SET reserved_count = GREATEST(reserved_count - 1, 0),
+            version        = version + 1,
+            updated_at     = CURRENT_TIMESTAMP(3)
+        WHERE slot_id = #{slotId}
+          AND reserved_count &gt; 0
+    </update>
+
+    <!-- 时段行锁查询 -->
+    <select id="selectByIdForUpdate" resultType="com.github.acer20246.resourceflow.entity.ResourceSlot">
+        SELECT *
+        FROM resource_slot
+        WHERE slot_id = #{slotId}
+        FOR UPDATE
+    </select>
+
+    <!-- 基于版本号更新状态：WHERE 校验 version，避免并发启停互相覆盖 -->
+    <update id="updateStatusWithVersion">
+        UPDATE resource_slot
+        SET status     = #{status},
+            version    = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE slot_id = #{slotId}
+          AND version = #{version}
+    </update>
+
+    <!-- 批量收敛已结束的时段为 EXPIRED（不改动 reserved_count，也不覆盖管理员手动 DISABLED 的时段） -->
+    <update id="expireResourceSlots">
+        UPDATE resource_slot
+        SET status     = 'EXPIRED',
+            version    = version + 1,
+            updated_at = CURRENT_TIMESTAMP(3)
+        WHERE status IN ('AVAILABLE', 'FULL')
+          AND (slot_date &lt; #{today} OR (slot_date = #{today} AND end_time &lt;= #{nowTime}))
+        ORDER BY slot_id
+        LIMIT #{limit}
+    </update>
+
 </mapper>

@@ -35,7 +35,7 @@ public final class ReservationKeys {
         return "reservation:idempotent:" + userId + ":" + requestId;
     }
 
-    private static void validateRequestId(String requestId) {
+    public static void validateRequestId(String requestId) {
         if (requestId == null || requestId.isEmpty()) {
             throw new IllegalArgumentException("requestId must not be empty");
         }

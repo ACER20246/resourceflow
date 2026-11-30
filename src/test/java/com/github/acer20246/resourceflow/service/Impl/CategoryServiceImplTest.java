@@ -2,11 +2,13 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.dto.CategoryDTO;
 import com.github.acer20246.resourceflow.entity.Category;
 import com.github.acer20246.resourceflow.entity.Resource;
 import com.github.acer20246.resourceflow.mapper.CategoryMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceMapper;
+import com.github.acer20246.resourceflow.vo.CategoryVO;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -71,7 +73,7 @@ class CategoryServiceImplTest {
         when(categoryMapper.selectList(any())).thenReturn(List.of(category));
 
         // act
-        List<Category> categories = categoryService.listCategories();
+        List<CategoryVO> categories = categoryService.listCategories();
 
         // assert
         assertThat(categories).hasSize(1);
@@ -150,19 +152,19 @@ class CategoryServiceImplTest {
         when(categoryMapper.selectById(999L)).thenReturn(null);
 
         // act & assert
-        assertThatThrownBy(() -> categoryService.changeStatus(999L, 0))
+        assertThatThrownBy(() -> categoryService.changeStatus(999L, Status.DISABLED))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("分类不存在");
     }
 
     @Test
-    @DisplayName("启用/停用分类：1 启用，0 停用")
+    @DisplayName("启用/停用分类：ENABLED 启用，DISABLED 停用")
     void changeStatusSuccess() {
         // arrange
         when(categoryMapper.selectById(1L)).thenReturn(buildCategory());
 
         // act
-        categoryService.changeStatus(1L, 0);
+        categoryService.changeStatus(1L, Status.DISABLED);
 
         // assert
         ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);

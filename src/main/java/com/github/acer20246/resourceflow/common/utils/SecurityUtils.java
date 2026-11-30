@@ -1,12 +1,12 @@
 package com.github.acer20246.resourceflow.common.utils;
 
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * 当前登录用户工具类。
- *
  * <p>{@code JwtAuthenticationFilter} 把用户 ID 作为 principal 放入 SecurityContext，
  * 这里统一读取，避免每个 Controller 重复写强转逻辑。</p>
  */
@@ -28,7 +28,7 @@ public final class SecurityUtils {
         if (authentication != null && authentication.getPrincipal() instanceof Long userId) {
             return userId;
         }
-        throw new BusinessException("未登录或登录状态已失效");
+        throw new BusinessException(ErrorCode.UNAUTHORIZED);
     }
 
     /**

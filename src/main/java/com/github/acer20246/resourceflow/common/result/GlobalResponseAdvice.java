@@ -1,6 +1,6 @@
 package com.github.acer20246.resourceflow.common.result;
 
-import jakarta.annotation.Resource;
+import org.springframework.core.io.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.MethodParameter;
@@ -56,7 +56,7 @@ public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
         // SpringDoc endpoints must return the raw OpenAPI document/configuration.
         // Wrapping swagger-config makes Swagger UI fall back to its Petstore URL.
         String path = request.getURI().getPath();
-        if (path.equals("/v3/api-docs") || path.startsWith("/v3/api-docs/")) {
+        if ("/v3/api-docs".equals(path) || path.startsWith("/v3/api-docs/")) {
             return body;
         }
         return Result.success(body);

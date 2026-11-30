@@ -1,36 +1,44 @@
-# ResourceFlow 研修室预约系统数据库 ER 图
+# ResourceFlow 数据库设计
+
+本文档以 `database/init/1.sql` 为准，表名、字段名、索引名均与建表脚本一致。
 
 ## 一、业务场景
 
-系统面向研修室预约场景：用户可以查看研修室分类、研修室信息和指定日期的可预约时段；预约满后可以加入候补队列；已有预约取消后，系统按照候补顺序自动递补。管理员负责维护研修室及分类，并查看预约和候补情况。
+系统面向研修室预约场景：
+
+- 用户查看分类、研修室和指定日期的可预约时段
+- 时段约满后可加入候补队列，候补按先来先服务排队
+- 已有预约取消或超时失效后，系统按候补顺序自动递补
+- 管理员维护分类、研修室，查询用户，流转预约状态
+- 所有预约状态变化需要保证并发下不超卖、不重复落库
 
 ## 二、ER 图
 
-实体名称使用英文表名，属性说明和业务含义使用中文，便于数据库落地和代码映射。
-
 ```mermaid
 erDiagram
-    USERS ||--o{ RESERVATIONS : 发起预约
-    USERS ||--o{ WAITLISTS : 加入候补
-    CATEGORIES ||--o{ RESOURCES : 包含研修室
-    RESOURCES ||--o{ RESOURCE_SLOTS : 生成时间段
-    RESOURCE_SLOTS ||--o{ RESERVATIONS : 被预约
-    RESOURCE_SLOTS ||--o{ WAITLISTS : 形成候补队列
-    WAITLISTS ||--o| RESERVATIONS : 递补生成
+    USER ||--o{ RESERVATION : 发起预约
+    USER ||--o{ WAITLIST : 加入候补
+    USER ||--o{ OPERATION_LOG : 产生操作
+    CATEGORY ||--o{ RESOURCE : 包含研修室
+    RESOURCE ||--o{ RESOURCE_SLOT : 生成时间段
+    RESOURCE_SLOT ||--o{ RESERVATION : 被预约
+    RESOURCE_SLOT ||--o{ WAITLIST : 形成候补队列
+    WAITLIST ||--o| RESERVATION : 递补生成
 
-    USERS {
+    USER {
         bigint user_id PK
+        varchar student_number UK
         varchar username UK
-        varchar password_hash
-        varchar nickname
         varchar phone UK
+        varchar email UK
+        varchar password
         varchar role
         varchar status
         datetime created_at
         datetime updated_at
     }
 
-    CATEGORIES {
+    CATEGORY {
         bigint category_id PK
         varchar name UK
         varchar description
@@ -39,7 +47,7 @@ erDiagram
         datetime updated_at
     }
 
-    RESOURCES {
+    RESOURCE {
         bigint resource_id PK
         bigint category_id FK
         varchar name
@@ -51,7 +59,7 @@ erDiagram
         datetime updated_at
     }
 
-    RESOURCE_SLOTS {
+    RESOURCE_SLOT {
         bigint slot_id PK
         bigint resource_id FK
         date slot_date
@@ -65,7 +73,7 @@ erDiagram
         datetime updated_at
     }
 
-    RESERVATIONS {
+    RESERVATION {
         bigint reservation_id PK
         bigint user_id FK
         bigint slot_id FK
@@ -78,11 +86,14 @@ erDiagram
         datetime cancelled_at
         datetime completed_at
         datetime updated_at
+        datetime checked_in_at
+        datetime expired_at
     }
 
-    WAITLISTS {
+    WAITLIST {
         bigint waitlist_id PK
         bigint user_id FK
+        bigint resource_id FK
         bigint slot_id FK
         varchar request_id
         varchar active_key UK
@@ -93,238 +104,312 @@ erDiagram
         datetime cancelled_at
         datetime updated_at
     }
+
+    OPERATION_LOG {
+        bigint log_id PK
+        bigint operator_user_id
+        varchar operator_username
+        varchar module
+        varchar action
+        varchar target_type
+        varchar target_id
+        varchar request_id
+        varchar trace_id
+        varchar result
+        json detail_json
+        varchar ip_address
+        varchar user_agent
+        datetime created_at
+    }
 ```
 
-## 三、实体及属性说明
+> 图中的 `FK` 表示业务关联关系。当前 DDL **没有创建真正的外键约束**，只建立了对应索引。
 
-### 1. 用户表 `users`
+## 三、表结构
 
-记录研修室预约系统的普通用户和管理员账号。
+### 1. 用户表 `user`
 
-| 属性 | 类型 | 约束 | 说明 |
+| 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| `user_id` | bigint | 主键 | 用户 ID |
-| `username` | varchar | 非空、唯一 | 登录用户名 |
-| `password_hash` | varchar | 非空 | 加密后的密码，不能保存明文密码 |
-| `nickname` | varchar | 非空 | 用户显示名称 |
-| `phone` | varchar | 唯一，可为空 | 手机号，可用于账号识别或通知 |
-| `role` | varchar | 非空 | `USER` 普通用户、`ADMIN` 管理员 |
-| `status` | varchar | 非空 | `ENABLED` 正常、`DISABLED` 停用 |
-| `created_at` | datetime | 非空 | 注册时间 |
-| `updated_at` | datetime | 非空 | 最后更新时间 |
+| `user_id` | bigint | 主键、自增 | 用户 ID |
+| `student_number` | varchar(64) | 唯一、可空 | 学号或工号 |
+| `username` | varchar(64) | 非空、唯一 | 登录用户名 |
+| `phone` | varchar(20) | 唯一、可空 | 手机号 |
+| `email` | varchar(128) | 唯一、可空 | 邮箱 |
+| `password` | varchar(255) | 非空 | BCrypt 加密后的密码 |
+| `role` | varchar(20) | 非空，默认 `USER` | `USER` / `ADMIN` |
+| `status` | varchar(20) | 非空，默认 `ENABLED` | `ENABLED` / `DISABLED` |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
 
-设计说明：登录成功后只向客户端返回 JWT，不返回 `password_hash`。管理员权限由 `role` 控制，账号停用后不能继续登录或创建预约。
+### 2. 分类表 `category`
 
-### 2. 研修室分类表 `categories`
-
-用于区分不同类型的研修室，例如“小型研修室”“多媒体研修室”“大型研修室”。
-
-| 属性 | 类型 | 约束 | 说明 |
+| 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| `category_id` | bigint | 主键 | 分类 ID |
-| `name` | varchar | 非空、唯一 | 分类名称 |
-| `description` | varchar | 可为空 | 分类说明 |
-| `status` | varchar | 非空 | `ENABLED` 启用、`DISABLED` 停用 |
-| `created_at` | datetime | 非空 | 创建时间 |
-| `updated_at` | datetime | 非空 | 最后更新时间 |
-
-设计说明：分类停用后不允许新建或展示该分类下的可用研修室，但历史预约记录保留。
+| `category_id` | bigint | 主键、自增 | 分类 ID |
+| `name` | varchar(64) | 非空、唯一 | 分类名称 |
+| `description` | varchar(255) | 可空 | 分类说明 |
+| `status` | varchar(20) | 非空，默认 `ENABLED` | `ENABLED` / `DISABLED` |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
 
 ### 3. 研修室表 `resource`
 
-记录可以被预约的具体研修室，例如“1 楼 A101 研修室”。
-
-| 属性 | 类型 | 约束 | 说明 |
+| 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| `resource_id` | bigint | 主键 | 研修室 ID |
-| `category_id` | bigint | 外键、非空 | 所属分类，关联 `categories.category_id` |
-| `name` | varchar | 非空 | 研修室名称，例如 `A101 研修室` |
-| `location` | varchar | 非空 | 位置，例如 `1 楼 A101` |
-| `capacity` | int | 非空、正数 | 研修室物理容纳人数，例如 12 人 |
-| `description` | varchar | 可为空 | 设备和使用说明，例如是否配备投影仪 |
-| `status` | varchar | 非空 | `ENABLED` 可预约、`DISABLED` 停用 |
-| `created_at` | datetime | 非空 | 创建时间 |
-| `updated_at` | datetime | 非空 | 最后更新时间 |
+| `resource_id` | bigint | 主键、自增 | 研修室 ID |
+| `category_id` | bigint | 非空 | 所属分类 |
+| `name` | varchar(128) | 非空 | 研修室名称 |
+| `location` | varchar(255) | 非空 | 位置 |
+| `capacity` | int | 非空，`> 0` | 物理容纳人数 |
+| `description` | varchar(500) | 可空 | 说明 |
+| `status` | varchar(20) | 非空，默认 `ENABLED` | `ENABLED` / `DISABLED` |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
 
-设计说明：`capacity` 表示研修室最多容纳多少人，不等于预约名额。一个研修室通常在一个时间段只允许一笔预约，因此该时间段的预约名额由 `resource_slots.booking_capacity` 单独控制。建议使用 `(name, location)` 唯一索引，避免重复创建同一研修室。
+`capacity` 是房间可容纳人数，不是预约名额；预约名额由 `resource_slot.booking_capacity` 控制。
 
-### 4. 研修室时间段表 `resource_slots`
+### 4. 时间段表 `resource_slot`
 
-记录某个研修室在某个日期的具体可预约时间段，例如“2026-10-08 09:00 至 10:00”。它是系统控制预约库存和防超卖的核心表。
-
-| 属性 | 类型 | 约束 | 说明 |
+| 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| `slot_id` | bigint | 主键 | 时间段 ID |
-| `resource_id` | bigint | 外键、非空 | 研修室 ID，关联 `resources.resource_id` |
+| `slot_id` | bigint | 主键、自增 | 时间段 ID |
+| `resource_id` | bigint | 非空 | 研修室 ID |
 | `slot_date` | date | 非空 | 预约日期 |
 | `start_time` | time | 非空 | 开始时间 |
 | `end_time` | time | 非空 | 结束时间，必须晚于开始时间 |
-| `booking_capacity` | int | 非空、正数 | 该时间段允许的预约数量，单预约研修室通常为 1 |
-| `reserved_count` | int | 非空、默认 0 | 当前已确认预约数量 |
-| `version` | int | 非空、默认 0 | 乐观锁版本号 |
-| `status` | varchar | 非空 | `AVAILABLE` 可预约、`FULL` 已满、`DISABLED` 不可用、`EXPIRED` 已过期 |
-| `created_at` | datetime | 非空 | 创建时间 |
-| `updated_at` | datetime | 非空 | 最后更新时间 |
+| `booking_capacity` | int | 非空，`> 0`，默认 1 | 该时段允许的预约数量 |
+| `reserved_count` | int | 非空，`0 <= reserved_count <= booking_capacity` | 当前已占用数量 |
+| `version` | int | 非空，默认 0 | 乐观锁版本号 |
+| `status` | varchar(20) | 非空，默认 `AVAILABLE` | `AVAILABLE` / `FULL` / `DISABLED` / `EXPIRED` |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
 
-设计说明：`resource_id + slot_date + start_time + end_time` 建立唯一索引，确保同一研修室同一天不会生成重复时间段。`booking_capacity` 是预约库存，`reserved_count` 是已使用库存，两者分开可以支持普通研修室单名额预约，也可以支持一个时段允许多人预约的场景。
+### 5. 预约表 `reservation`
 
-### 5. 预约表 `reservations`
-
-记录用户对研修室时间段的预约，包括正常预约、取消预约和自动递补产生的预约。
-
-| 属性 | 类型 | 约束 | 说明 |
+| 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| `reservation_id` | bigint | 主键 | 预约 ID |
-| `user_id` | bigint | 外键、非空 | 预约用户，关联 `users.user_id` |
-| `slot_id` | bigint | 外键、非空 | 预约时间段，关联 `resource_slots.slot_id` |
-| `source_waitlist_id` | bigint | 外键，可为空 | 递补来源候补记录；主动预约时为空 |
-| `request_id` | varchar | 非空 | 客户端幂等请求号 |
-| `active_key` | varchar | 可为空、唯一 | 活跃预约唯一键，例如 `user_id:slot_id`；取消后置空 |
-| `remark` | varchar | 可为空 | 预约备注，例如“项目讨论” |
-| `status` | varchar | 非空 | `CONFIRMED` 已确认、`CANCELLED` 已取消、`COMPLETED` 已完成 |
-| `created_at` | datetime | 非空 | 创建时间 |
-| `cancelled_at` | datetime | 可为空 | 取消时间 |
-| `completed_at` | datetime | 可为空 | 完成时间 |
-| `updated_at` | datetime | 非空 | 最后更新时间 |
+| `reservation_id` | bigint | 主键、自增 | 预约 ID |
+| `user_id` | bigint | 非空 | 预约用户 |
+| `slot_id` | bigint | 非空 | 时间段 ID |
+| `source_waitlist_id` | bigint | 唯一、可空 | 递补来源候补记录 |
+| `request_id` | varchar(64) | 非空 | 客户端幂等请求号 |
+| `active_key` | varchar(128) | 唯一、可空 | 活跃预约唯一键，格式 `userId:slotId` |
+| `remark` | varchar(500) | 可空 | 备注 |
+| `status` | varchar(20) | 非空，默认 `CONFIRMED` | `CONFIRMED` / `CANCELLED` / `COMPLETED` / `EXPIRED` |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
+| `cancelled_at` | datetime(3) | 可空 | 取消时间 |
+| `completed_at` | datetime(3) | 可空 | 完成时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
+| `checked_in_at` | datetime(3) | 可空 | 实际签到时间 |
+| `expired_at` | datetime(3) | 可空 | 失效时间 |
 
-设计说明：预约表只保存 `slot_id`，日期、开始时间、结束时间和研修室信息通过关联 `resource_slots`、`resource` 查询，避免冗余字段不一致。`source_waitlist_id` 用于追踪“哪个候补用户被递补成了这笔预约”。
+预约表只保存 `slot_id`，日期、时间和研修室信息通过关联 `resource_slot`、`resource` 查询。
 
-### 6. 候补队列表 `waitlists`
+`active_key` 只在预约处于 `CONFIRMED` 时非空。取消、完成、失效时 SQL 会显式置为 `NULL`，既保留历史，又允许用户重新预约同一时段。MySQL 唯一索引允许多个 `NULL`，适合该设计。
 
-记录研修室时间段已满时，用户按照先来先服务原则加入的候补队列。
+### 6. 候补表 `waitlist`
 
-| 属性 | 类型 | 约束 | 说明 |
+| 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| `waitlist_id` | bigint | 主键 | 候补记录 ID |
-| `user_id` | bigint | 外键、非空 | 候补用户，关联 `users.user_id` |
-| `slot_id` | bigint | 外键、非空 | 候补时间段，关联 `resource_slots.slot_id` |
-| `request_id` | varchar | 非空 | 客户端幂等请求号 |
-| `active_key` | varchar | 可为空、唯一 | 活跃候补唯一键，例如 `user_id:slot_id`；递补或取消后置空 |
-| `queue_no` | int | 非空 | 该时间段内的候补序号，从 1 开始 |
-| `status` | varchar | 非空 | `WAITING` 排队中、`PROMOTED` 已递补、`CANCELLED` 已取消、`EXPIRED` 已失效 |
-| `created_at` | datetime | 非空 | 加入候补时间 |
-| `promoted_at` | datetime | 可为空 | 自动递补时间 |
-| `cancelled_at` | datetime | 可为空 | 取消候补时间 |
-| `updated_at` | datetime | 非空 | 最后更新时间 |
+| `waitlist_id` | bigint | 主键、自增 | 候补记录 ID |
+| `user_id` | bigint | 非空 | 候补用户 |
+| `resource_id` | bigint | 非空 | 研修室 ID |
+| `slot_id` | bigint | 非空 | 时间段 ID |
+| `request_id` | varchar(64) | 非空 | 客户端幂等请求号 |
+| `active_key` | varchar(128) | 唯一、可空 | 活跃候补唯一键，格式 `userId:slotId` |
+| `queue_no` | int | 非空，`> 0` | 时段内候补序号，从 1 开始 |
+| `status` | varchar(20) | 非空，默认 `WAITING` | `WAITING` / `PROMOTED` / `CANCELLED` / `EXPIRED` |
+| `created_at` | datetime(3) | 非空 | 加入候补时间 |
+| `promoted_at` | datetime(3) | 可空 | 递补时间 |
+| `cancelled_at` | datetime(3) | 可空 | 取消时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
 
-设计说明：按照 `slot_id + queue_no` 唯一约束维护一个时间段内的候补顺序。递补时查询 `status = 'WAITING'` 的最小 `queue_no`，将该记录更新为 `PROMOTED`，并在 `reservations` 中创建一笔预约。
+递补时按 `queue_no`、`created_at` 取最早一条 `WAITING`，通过条件更新改为 `PROMOTED`，并在 `reservation` 中生成一笔预约。
 
-## 四、实体关系说明
+### 7. 操作日志表 `operation_log`
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `log_id` | bigint | 主键、自增 | 日志 ID |
+| `operator_user_id` | bigint | 可空 | 操作用户；系统任务可空 |
+| `operator_username` | varchar(64) | 可空 | 用户名快照 |
+| `module` | varchar(64) | 非空 | 业务模块 |
+| `action` | varchar(64) | 非空 | 操作类型 |
+| `target_type` | varchar(64) | 可空 | 操作对象类型 |
+| `target_id` | varchar(64) | 可空 | 操作对象 ID |
+| `request_id` | varchar(64) | 可空 | 业务请求 ID |
+| `trace_id` | varchar(64) | 可空 | 链路追踪 ID |
+| `result` | varchar(20) | 非空，默认 `SUCCESS` | `SUCCESS` / `FAILURE` |
+| `detail_json` | json | 可空 | 操作详情 |
+| `ip_address` | varchar(45) | 可空 | 客户端 IP |
+| `user_agent` | varchar(512) | 可空 | User-Agent |
+| `created_at` | datetime(3) | 非空 | 操作时间 |
+
+> 该表当前只有建表和种子数据，代码中没有任何写入逻辑。
+
+## 四、实体关系
 
 | 关系 | 基数 | 说明 |
 |---|---|---|
-| 分类 - 研修室 | 1:N | 一个分类下可以有多个研修室，一个研修室属于一个分类 |
-| 研修室 - 时间段 | 1:N | 一个研修室可以按日期生成多个预约时间段 |
-| 用户 - 预约 | 1:N | 一个用户可以有多条预约记录，一条预约只属于一个用户 |
-| 时间段 - 预约 | 1:N | 一个时间段允许多个预约，具体上限由 `booking_capacity` 控制；单研修室通常为 1 |
-| 用户 - 候补 | 1:N | 一个用户可以加入多个时间段的候补队列 |
-| 时间段 - 候补 | 1:N | 一个时间段可以有多个候补用户 |
-| 候补 - 递补预约 | 0..1:0..1 | 候补成功后最多生成一笔预约，通过 `source_waitlist_id` 关联 |
+| `category` - `resource` | 1:N | 一个分类包含多个研修室 |
+| `resource` - `resource_slot` | 1:N | 一个研修室按日期生成多个时段 |
+| `user` - `reservation` | 1:N | 一个用户可以有多笔预约 |
+| `resource_slot` - `reservation` | 1:N | 一个时段的预约上限由 `booking_capacity` 控制 |
+| `user` - `waitlist` | 1:N | 一个用户可以加入多个时段的候补 |
+| `resource_slot` - `waitlist` | 1:N | 一个时段可以有多条候补 |
+| `waitlist` - `reservation` | 0..1 | 递补成功后通过 `source_waitlist_id` 关联 |
 
-## 五、关键约束和索引设计
+## 五、约束与索引
 
-### 1. 唯一约束
+### 5.1 唯一约束
 
 ```text
-users:
-  uk_users_username (username)
-  uk_users_phone (phone)
+user:
+  uk_users_username        (username)
+  uk_users_student_number  (student_number)
+  uk_users_phone           (phone)
+  uk_users_email           (email)
 
-categories:
-  uk_categories_name (name)
+category:
+  uk_categories_name       (name)
 
-resources:
-  uk_resource_name_location (name, location)
+resource:
+  uk_resources_name_location (name, location)
 
-resource_slots:
-  uk_slot_resource_date_time (resource_id, slot_date, start_time, end_time)
+resource_slot:
+  uk_resource_slot_time    (resource_id, slot_date, start_time, end_time)
 
-reservations:
-  uk_reservation_request (user_id, request_id)
-  uk_reservation_active_key (active_key)
+reservation:
+  uk_reservations_user_request    (user_id, request_id)
+  uk_reservations_active_key      (active_key)
+  uk_reservations_source_waitlist (source_waitlist_id)
 
-waitlists:
-  uk_waitlist_request (user_id, request_id)
-  uk_waitlist_active_key (active_key)
-  uk_waitlist_queue (slot_id, queue_no)
+waitlist:
+  uk_waitlists_user_request (user_id, request_id)
+  uk_waitlists_slot_queue   (slot_id, queue_no)
+  uk_waitlists_active_key   (active_key)
 ```
 
-`request_id` 用于接口幂等：客户端因网络超时重复提交时，服务端根据 `(user_id, request_id)` 找到原请求结果，不创建第二笔预约或候补记录。
+`(user_id, request_id)` 用于接口幂等：客户端重复提交时返回原记录，不产生第二笔预约/候补。
 
-`active_key` 只在记录处于有效状态时保存。预约取消后将其置为 `NULL`，这样既能保留历史记录，又能允许用户之后重新预约同一时间段。MySQL 的唯一索引允许多个 `NULL` 值，适合此设计。
-
-### 2. 查询索引
+### 5.2 CHECK 约束
 
 ```text
-resources:
+user.role          IN ('USER', 'ADMIN')
+user.status        IN ('ENABLED', 'DISABLED')
+category.status    IN ('ENABLED', 'DISABLED')
+resource.status    IN ('ENABLED', 'DISABLED')
+resource.capacity  > 0
+resource_slot.booking_capacity > 0
+resource_slot.reserved_count  BETWEEN 0 AND booking_capacity
+resource_slot.status          IN ('AVAILABLE', 'FULL', 'DISABLED', 'EXPIRED')
+resource_slot.end_time        > start_time
+waitlist.queue_no > 0
+waitlist.status   IN ('WAITING', 'PROMOTED', 'CANCELLED', 'EXPIRED')
+reservation.status IN ('CONFIRMED', 'CANCELLED', 'COMPLETED', 'EXPIRED')
+operation_log.result IN ('SUCCESS', 'FAILURE')
+```
+
+### 5.3 查询索引
+
+```text
+user:
+  idx_users_role_status (role, status)
+
+category:
+  idx_categories_status (status)
+
+resource:
   idx_resources_category_status (category_id, status)
+  idx_resources_status_name     (status, name)
 
-resource_slots:
+resource_slot:
   idx_slots_resource_date_status (resource_id, slot_date, status)
+  idx_slots_date_status          (slot_date, status)
 
-reservations:
-  idx_reservations_user_status (user_id, status, created_at)
-  idx_reservations_slot_status (slot_id, status)
+reservation:
+  idx_reservations_conflict_user_slot_status (user_id, slot_id, status, created_at)
+  idx_reservations_slot_status_created        (slot_id, status, created_at)
+  idx_reservations_user_status_created        (user_id, status, created_at)
+  idx_reservations_status_checkin             (status, checked_in_at, expired_at)
 
-waitlists:
-  idx_waitlists_slot_status_queue (slot_id, status, queue_no, created_at)
+waitlist:
+  idx_waitlists_resource_slot_status_queue (resource_id, slot_id, status, queue_no, created_at)
+  idx_waitlists_slot_status_queue          (slot_id, status, queue_no, created_at)
+  idx_waitlists_user_status_created        (user_id, status, created_at)
+
+operation_log:
+  idx_logs_operator_time       (operator_user_id, created_at)
+  idx_logs_module_action_time  (module, action, created_at)
+  idx_logs_target_time         (target_type, target_id, created_at)
+  idx_logs_trace_id            (trace_id)
+  idx_logs_request_id          (request_id)
 ```
 
-这些索引分别支持资源列表、指定研修室日期可预约时段、我的预约、管理员预约查询，以及候补 FIFO 查询。
+## 六、并发与防超卖
 
-## 六、并发冲突和防超卖设计
+数据库是最终一致性边界。Redis 只做前置拦截，不参与最终判定。
 
-数据库必须作为最终一致性边界，即使系统同时使用 Redis Lua 或分布式锁，也不能只依赖缓存库存。
-
-预约时对时间段执行带条件的原子扣减：
+预约时对时段执行条件更新：
 
 ```sql
-UPDATE resource_slots
-SET reserved_count = reserved_count + 1,
-    version = version + 1,
-    status = CASE
-        WHEN reserved_count + 1 >= booking_capacity THEN 'FULL'
-        ELSE 'AVAILABLE'
-    END,
-    updated_at = CURRENT_TIMESTAMP(3)
+UPDATE resource_slot
+SET status         = IF(reserved_count + 1 >= booking_capacity, 'FULL', 'AVAILABLE'),
+    reserved_count = reserved_count + 1,
+    version        = version + 1,
+    updated_at     = CURRENT_TIMESTAMP(3)
 WHERE slot_id = ?
   AND status IN ('AVAILABLE', 'FULL')
   AND reserved_count < booking_capacity;
 ```
 
-只有影响行数为 1 时，才允许继续插入预约记录。影响行数为 0 表示名额已经被其他并发请求抢完，应返回“研修室时间段已满”，而不是继续插入预约。
+注意 `SET` 顺序：`status` 必须在 `reserved_count` 之前计算，否则 MySQL 从左到右赋值时会读到自增后的新值，导致提前置为 `FULL`。
 
-预约写入建议放在同一个数据库事务中：
+影响行数为 0 表示名额已被抢完，直接返回“时段已满”，不再插入预约。
 
-1. 校验用户、研修室和时间段状态。
-2. 原子增加 `resource_slots.reserved_count`。
-3. 写入 `reservations`，依靠唯一索引处理重复请求和重复活跃预约。
-4. 提交事务；任一步骤失败则回滚库存扣减。
+预约写入在同一个事务内完成，所有创建入口统一按“先时段行 S、再用户行 U”的顺序加锁：
 
-## 七、取消和自动递补设计
+1. 锁定时段行（`SELECT ... FOR UPDATE`）
+2. 锁定用户行，串行化同一用户的直接预约与候补递补
+3. 按 `(user_id, request_id)` 幂等复查；这一步必须是两把锁之后的第一个普通读
+4. 校验时间段存在、归属、状态和开始时间
+5. 校验同一用户同一天时间不重叠
+6. 条件更新 `resource_slot` 扣减名额
+7. 插入 `reservation`
+8. 提交事务；任一步失败回滚名额扣减
 
-取消预约时建议使用同一个事务：
+唯一索引负责防重复，条件更新和 CHECK 负责防超卖，两者缺一不可。
 
-1. 将预约状态更新为 `CANCELLED`，写入 `cancelled_at`，并将 `active_key` 置为 `NULL`。
-2. 将对应时间段的 `reserved_count` 减 1；当库存重新可用时，将时间段状态恢复为 `AVAILABLE`。
-3. 按 `queue_no`、`created_at` 查询第一条 `WAITING` 候补记录，并锁定该记录。
-4. 将候补状态更新为 `PROMOTED`，写入 `promoted_at`，并清空候补 `active_key`。
-5. 创建新的 `reservations` 记录，将 `source_waitlist_id` 设置为该候补记录 ID。
-6. 递补成功后提交事务；如果事务失败，取消和递补一起回滚，避免出现库存与预约记录不一致。
+## 七、取消、失效与递补
 
-如果系统采用异步递补，也必须使用“候补状态条件更新”保证幂等：只有 `status = 'WAITING'` 的记录才可以被更新为 `PROMOTED`，同一候补消息重复消费不会生成多笔预约。
+有效时段内取消或失效时，在同一个事务内：
 
-## 八、删除和历史数据策略
+1. 条件更新预约状态为 `CANCELLED` / `EXPIRED`，写入时间字段，并清空 `active_key`
+2. `reserved_count` 减 1，`FULL` 恢复为 `AVAILABLE`
+3. 对时段加行锁（递补创建还会锁用户行，顺序同样是先时段、后用户），按 `queue_no`、`created_at` 取第一条 `WAITING`
+4. 跳过用户不存在、已禁用、已有重叠预约的候补，并标记为 `EXPIRED`
+5. 递补成功时创建 `CONFIRMED` 预约，写入 `source_waitlist_id`
+6. 候补状态条件更新为 `PROMOTED`，同时清空 `active_key`
 
-所有业务表建议使用逻辑停用，不直接物理删除：
+候补状态更新必须带 `WHERE status = 'WAITING'`，保证重复执行不会产生多笔预约。
 
-- 停用分类：更新 `categories.status = 'DISABLED'`。
-- 停用研修室：更新 `resources.status = 'DISABLED'`。
-- 停用时间段：更新 `resource_slots.status = 'DISABLED'`。
-- 预约和候补历史保留，状态分别更新为 `CANCELLED` 或 `EXPIRED`。
-- 外键删除策略建议使用 `RESTRICT`，防止删除研修室时破坏历史预约查询。
+未签到超时由定时任务单独处理：此时时段已经开始，预约置为 `EXPIRED` 并清空 `active_key`，`reserved_count` 减 1，同时时段也置为 `EXPIRED`。该路径不再开放预约，也不触发候补递补，避免产生无法签到的新预约。
 
-## 九、推荐状态值
+取消、失效和状态流转所在事务使用 `READ_COMMITTED`：递补在取消事务尾部执行，若沿用 RR，事务开始时的快照会看不到期间并发直接预约已提交的数据，从而让同一用户落下两笔时间重叠的预约。
+
+## 八、删除与历史数据
+
+当前代码的实际行为：
+
+- 分类：先检查是否存在资源，存在则拒绝删除；否则物理删除
+- 研修室：物理删除
+- 用户：物理删除
+- 预约、候补：不删除，通过状态字段保留历史
+
+> 如果需要保留审计与历史关联，建议后续改为逻辑停用，并补充真正的外键约束或应用层一致性校验。
+
+## 九、状态值
 
 | 对象 | 状态值 |
 |---|---|
@@ -332,5 +417,14 @@ WHERE slot_id = ?
 | 分类 | `ENABLED`、`DISABLED` |
 | 研修室 | `ENABLED`、`DISABLED` |
 | 时间段 | `AVAILABLE`、`FULL`、`DISABLED`、`EXPIRED` |
-| 预约 | `CONFIRMED`、`CANCELLED`、`COMPLETED` |
+| 预约 | `CONFIRMED`、`CANCELLED`、`COMPLETED`、`EXPIRED` |
 | 候补 | `WAITING`、`PROMOTED`、`CANCELLED`、`EXPIRED` |
+| 操作日志结果 | `SUCCESS`、`FAILURE` |
+
+## 十、已知差异
+
+- DDL 没有建立外键约束，表间关系仅由应用层维护。
+- `operation_log` 表没有对应代码。
+- `reservation` 的 `confirmed_at` 字段不存在；`ReservationVO` 中的 `confirmedAt` 恒为 `null`。
+- 管理员侧目前没有预约列表、候补列表和时段汇总查询接口。
+- 候补过期清理方法 `expireWaitlists` 存在，但没有挂定时任务。

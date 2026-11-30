@@ -2,7 +2,11 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.Status;
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.common.filter.JwtAuthenticationFilter;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.UserDTO;
 import com.github.acer20246.resourceflow.dto.UserPageQueryDTO;
@@ -13,7 +17,11 @@ import com.github.acer20246.resourceflow.vo.UserVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -25,38 +33,44 @@ import java.util.stream.Collectors;
 public class UserServiceImpl implements UserService {
 
     private final UserMapper userMapper;
+    private final StringRedisTemplate redis;
 
     @Override
-    public User findByUserId(Long userId) {
+    public UserVO findByUserId(Long userId) {
         log.info("根据用户id查询用户信息: {}", userId);
-        User user=userMapper.selectById(userId);
-        if(user==null){
-            throw new BusinessException("用户不存在");
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        return user;
+        return convertToUserVO(user);
     }
 
     @Override
-    public void changeUserStatus(Long userId, Integer status) {
+    @Transactional(rollbackFor = Exception.class)
+    public void changeUserStatus(Long userId, Status status) {
         log.info("修改用户状态: userId={}, status={}", userId, status);
-        if (status == null || (status != 0 && status != 1)) {
-            throw new BusinessException("用户状态参数无效");
+        if (status == null) {
+            throw new BusinessException("用户状态不能为空", ErrorCode.BAD_REQUEST);
         }
         User user = new User();
         user.setUserId(userId);
-        user.setStatus(status == 1 ? "ENABLED" : "DISABLED");
+        user.setStatus(status);
+        if (status == Status.DISABLED) {
+            userMapper.bumpTokenVersion(userId);
+        }
         user.setUpdatedAt(LocalDateTime.now());
         int rows = userMapper.updateById(user);
         if(rows==0){
-            throw new BusinessException("用户不存在");
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
+        evictAuthCacheAfterCommit(userId);
         log.info("用户状态修改成功: userId={}, status={}", userId, status);
     }
 
     @Override
     public PageResult<UserVO> listUsers(UserPageQueryDTO queryDTO) {
         log.info("分页查询用户: {}", queryDTO);
-        long pageNum = queryDTO.getPageNum() == null || queryDTO.getPageNum() < 1 ? 1 : queryDTO.getPageNum();
+        long pageNum = queryDTO.getPage() == null || queryDTO.getPage() < 1 ? 1 : queryDTO.getPage();
         long pageSize = queryDTO.getPageSize() == null || queryDTO.getPageSize() < 1 ? 10 : queryDTO.getPageSize();
         Page<User> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
@@ -72,10 +86,12 @@ public class UserServiceImpl implements UserService {
     private UserVO convertToUserVO(User user) {
         UserVO userVO = new UserVO();
         BeanUtils.copyProperties(user, userVO);
+        userVO.setStatus(user.getStatus() == null ? null : user.getStatus().name());
         return userVO;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean updateUser(Long userId, UserDTO userDTO) {
         log.info("修改用户信息: userId={}", userId);
         User user = new User();
@@ -84,38 +100,65 @@ public class UserServiceImpl implements UserService {
         user.setUpdatedAt(LocalDateTime.now());
         int rows = userMapper.updateById(user);
         if(rows==0){
-            throw new BusinessException("用户不存在");
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
         return true;
     }
 
     @Override
-    public Boolean changeUserRole(Long userId, Integer role) {
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean changeUserRole(Long userId, UserRole role) {
         log.info("修改用户角色: userId={}, role={}", userId, role);
-        if (role == null || (role != 0 && role != 1)) {
-            throw new BusinessException("用户角色参数无效");
+        if (role == null) {
+            throw new BusinessException("用户角色不能为空", ErrorCode.BAD_REQUEST);
         }
         User user = new User();
         user.setUserId(userId);
-        if(role==1){
-            user.setRole("ADMIN");
-        }else{
-            user.setRole("USER");
-        }
+        user.setRole(role.name());
+        userMapper.bumpTokenVersion(userId);
         int rows = userMapper.updateById(user);
         if(rows==0){
-            throw new BusinessException("用户不存在");
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
+        evictAuthCacheAfterCommit(userId);
         return true;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Boolean deleteUser(Long userId) {
-        log.info("删除用户: {}", userId);
-        int rows = userMapper.deleteById(userId);
-        if(rows==0){
-            throw new BusinessException("用户不存在");
+        log.info("停用用户（逻辑删除）: {}", userId);
+        User user = new User();
+        user.setUserId(userId);
+        user.setStatus(Status.DISABLED);
+        user.setUpdatedAt(LocalDateTime.now());
+        int rows = userMapper.updateById(user);
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
+        userMapper.bumpTokenVersion(userId);
+        evictAuthCacheAfterCommit(userId);
         return true;
+    }
+
+    // 3. 新增私有方法（事务提交后再删缓存，兼容无事务单测，Redis 异常不影响主流程）
+    private void evictAuthCacheAfterCommit(Long userId) {
+        Runnable evict = () -> {
+            try {
+                redis.delete(JwtAuthenticationFilter.AUTH_CACHE_PREFIX + userId);
+            } catch (RuntimeException e) {
+                log.warn("清理用户鉴权缓存失败: userId={}, error={}", userId, e.toString());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evict.run();
+                }
+            });
+        } else {
+            evict.run();
+        }
     }
 }

@@ -1,5 +1,6 @@
-package com.github.acer20246.resourceflow.controller;
+package com.github.acer20246.resourceflow.controller.admin;
 
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.utils.SecurityUtils;
 import com.github.acer20246.resourceflow.dto.ReservationCancelDTO;
 import com.github.acer20246.resourceflow.service.ReservationService;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,7 +34,7 @@ public class AdminReservationController {
 
     @Operation(summary = "修改预约状态", description = "按状态机流转，非法流转返回 400")
     @PatchMapping("/{reservationId}/status")
-    public ReservationVO changeStatus(@PathVariable Long reservationId,String status) {
+    public ReservationVO changeStatus(@PathVariable Long reservationId, @RequestParam ReservationStatus status) {
         log.info("管理员修改预约状态: {}, target: {}", reservationId, status);
         return reservationService.changeStatus(
                 reservationId,
@@ -43,7 +45,7 @@ public class AdminReservationController {
 
     @Operation(summary = "管理员取消预约")
     @PostMapping("/{reservationId}/cancel")
-    public ReservationVO cancel(@PathVariable Long reservationId, @RequestBody(required = false) ReservationCancelDTO cancelDTO) {
+    public ReservationVO cancel(@PathVariable Long reservationId) {
         log.info("管理员取消预约: {}", reservationId);
         return reservationService.cancelReservation(
                 reservationId,

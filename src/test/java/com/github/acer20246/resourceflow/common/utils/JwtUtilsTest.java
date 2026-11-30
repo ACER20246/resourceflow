@@ -34,7 +34,7 @@ class JwtUtilsTest {
     @DisplayName("生成的 token 可以解析出用户 ID 和角色")
     void createJwtThenParseSuccessfully() {
         // arrange & act
-        String token = jwtUtils.createJWT(10001L, "USER");
+        String token = jwtUtils.createJWT(10001L, "USER", 0);
 
         // assert
         assertThat(token).isNotBlank();
@@ -48,7 +48,7 @@ class JwtUtilsTest {
     void parseExpiredToken() {
         // arrange：过期时间设为负数，生成一个已过期的 token
         ReflectionTestUtils.setField(jwtUtils, "jwtExpirationMillis", -10_000L);
-        String token = jwtUtils.createJWT(10001L, "ADMIN");
+        String token = jwtUtils.createJWT(10001L, "ADMIN", 0);
 
         // act & assert
         assertThatThrownBy(() -> jwtUtils.parseJWT(token))

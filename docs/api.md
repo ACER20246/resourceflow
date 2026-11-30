@@ -1,201 +1,822 @@
-# ResourceFlow MVP 接口文档
+# ResourceFlow 接口文档
 
-## 统一约定
+本文档与当前 `controller` / `dto` / `vo` 代码保持一致。路径、参数名、返回字段均以代码为准。
 
-- 基础路径：`/api`；JSON 请求使用 `Content-Type: application/json`。
-- 登录接口外，需在请求头携带 `Authorization: Bearer <token>`；`/api/admin/**` 需管理员角色。
-- 成功与错误响应统一为：
+## 一、统一约定
+
+- 基础路径：`/api`
+- 请求体：`Content-Type: application/json`
+- 鉴权：除公开接口外，请求头携带 `Authorization: Bearer <token>`
+- 链路标识：请求头可传 `X-TraceId`，不传则服务端生成；响应头会回写同名头，响应体中的 `traceId` 与之对应
+
+### 1.1 公开接口
+
+以下路径无需登录：
+
+- `POST /api/auth/login`
+- `POST /api/auth/register`
+- `GET /api/categories`
+- `GET /api/resources/**`（资源列表、资源详情、时间段查询）
+
+`/api/admin/**` 需要 `ADMIN` 角色，其余接口需要登录。
+
+### 1.2 统一响应结构
+
+所有接口（包括 `void` 返回值）都会被 `GlobalResponseAdvice` 包装为：
 
 ```json
-{"code":200,"message":"success","data":{},"traceId":"a1b2c3d4"}
+{
+  "code": "200",
+  "message": "success",
+  "data": {},
+  "traceId": "9f2c1b7e4a6d4c1e8b3a5f7d9c0e1a2b"
+}
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `code` | integer | 200 成功；400 参数/业务冲突；401 未认证；403 无权限；404 不存在 |
+| `code` | string | 业务码。成功固定 `"200"`；失败为 `ErrorCode` 中的业务码，如 `RESERVATION_3003` |
 | `message` | string | 结果消息 |
-| `data` | object/array/null | 响应数据 |
-| `traceId` | string | 请求追踪 ID |
+| `data` | object / array / null | 业务数据 |
+| `traceId` | string | 本次请求的追踪 ID |
 
-## 用户注册与登录
+HTTP 状态码由响应状态行表达，与业务码分开：
 
-### 注册
+- 成功：`200`
+- 参数错误：`400`
+- 未登录 / 登录失效：`401`
+- 权限不足：`403`
+- 资源不存在：`404`
+- 业务冲突（重复、已满、状态非法）：`409`
+- 未处理异常：`500`
+
+错误示例：
+
+```json
+{
+  "code": "RESERVATION_3003",
+  "message": "该时段已约满，可加入候补",
+  "data": null,
+  "traceId": "9f2c1b7e4a6d4c1e8b3a5f7d9c0e1a2b"
+}
+```
+
+### 1.3 时间与分页格式
+
+- 日期：`yyyy-MM-dd`
+- 时间：`HH:mm:ss`
+- 日期时间：ISO-8601，例如 `2026-11-01T09:00:00`
+- 分页返回统一为：
+
+```json
+{
+  "records": [],
+  "page": 1,
+  "pageSize": 10,
+  "total": 0
+}
+```
+
+## 二、认证
+
+### 2.1 注册
+
 `POST /api/auth/register`
 
-请求参数：
+请求体：
+
 ```json
-{"username":"zhangsan","password":"Password123","nickname":"张三","phone":"13800138000"}
-```
-响应 `data`：
-```json
-{"userId":10001,"username":"zhangsan","nickname":"张三","role":"USER"}
+{
+  "username": "zhangsan",
+  "password": "123456",
+  "phone": "13800138000",
+  "studentNumber": "2023010101"
+}
 ```
 
-### 登录
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `username` | string | 是 | 登录用户名，唯一 |
+| `password` | string | 是 | 明文密码，服务端使用 BCrypt 加密后保存 |
+| `phone` | string | 否 | 手机号，唯一 |
+| `studentNumber` | string | 否 | 学号/工号，唯一 |
+
+响应 `data` 为 `null`。注册成功后不会自动登录。
+
+可能错误：
+
+- `409 AUTH_1003`：用户名已存在
+- `500 COMMON_0009`：手机号或学号违反唯一约束等未处理异常
+
+### 2.2 登录
+
 `POST /api/auth/login`
 
-请求参数：
-```json
-{"username":"zhangsan","password":"Password123"}
-```
-响应 `data`：
-```json
-{"token":"eyJhbGciOiJIUzI1NiJ9...","tokenType":"Bearer","expiresIn":7200,"user":{"userId":10001,"username":"zhangsan","nickname":"张三","role":"USER"}}
-```
+请求体：
 
-## 资源分类
-
-### 查询分类
-`GET /api/category`；请求参数：无。
+```json
+{
+  "username": "admin",
+  "password": "123456"
+}
+```
 
 响应 `data`：
+
 ```json
-[{"categoryId":1,"name":"研修室","description":"会议与学习空间","status":"ENABLED"}]
+{
+  "username": "admin",
+  "token": "eyJhbGciOiJIUzI1NiJ9...",
+  "userId": 1,
+  "role": "ADMIN"
+}
 ```
 
-### 新增分类（管理员）
-`POST /api/admin/category`
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `username` | string | 用户名 |
+| `token` | string | JWT，默认有效期 2 小时 |
+| `userId` | long | 用户 ID |
+| `role` | string | `USER` / `ADMIN` |
 
-请求参数：`{"name":"研修室","description":"会议与学习空间"}`
-响应 `data`：`{"categoryId":1,"name":"研修室","description":"会议与学习空间","status":"ENABLED"}`
+可能错误：
 
-### 修改分类（管理员）
-`PUT /api/admin/categories/{categoryId}`；路径参数：`categoryId`（long，必填）。
+- `404 USER_1101`：用户不存在
+- `401 AUTH_1001`：用户名或密码错误
+- `403 AUTH_1002`：用户已被禁用
 
-请求参数：`{"name":"大型研修室","description":"可容纳 20 人"}`
-响应 `data`：同新增分类。
+种子数据中的账号密码统一为 `123456`，例如 `admin / 123456`、`lisi / 123456`。
 
-### 启用/停用分类（管理员）
-`PATCH /api/admin/category/{categoryId}/status`；路径参数：`categoryId`（long，必填）。
+## 三、分类
 
-请求参数：`{"status":"DISABLED"}`
-响应 `data`：`{"categoryId":1,"status":"DISABLED"}`
+### 3.1 查询分类列表
 
-## 资源管理
+`GET /api/categories`
 
-### 资源列表
+无参数，返回全部分类，按 `categoryId` 升序。
+
+响应 `data`：
+
+```json
+[
+  {
+    "categoryId": 1,
+    "name": "小型研讨室",
+    "description": "4-8 人，适合小组讨论、项目复盘",
+    "createdAt": "2026-09-01T09:10:00",
+    "updatedAt": "2026-09-01T09:10:00",
+    "status": "ENABLED"
+  }
+]
+```
+
+### 3.2 新增分类（管理员）
+
+`POST /api/admin/categories`
+
+请求体：
+
+```json
+{
+  "name": "学习资料",
+  "description": "用于存放学习资料的分类"
+}
+```
+
+响应 `data` 为 `null`。分类名重复返回 `409 CATEGORY_2002`。
+
+### 3.3 修改分类（管理员）
+
+`PUT /api/admin/categories/{categoryId}`
+
+路径参数：`categoryId`（long）
+
+请求体同新增分类。响应 `data` 为 `null`。
+
+### 3.4 删除分类（管理员）
+
+`DELETE /api/admin/categories/{categoryId}`
+
+响应 `data` 为 `null`。分类下存在资源时返回 `409 CATEGORY_2003`。
+
+### 3.5 启用/停用分类（管理员）
+
+`PATCH /api/admin/categories/{categoryId}/status?status=ENABLED`
+
+| 参数 | 位置 | 类型 | 说明 |
+|---|---|---|---|
+| `categoryId` | path | long | 分类 ID |
+| `status` | query | string | `ENABLED` / `DISABLED`（大小写不敏感） |
+
+响应 `data` 为 `null`。
+
+## 四、资源
+
+### 4.1 资源列表
+
 `GET /api/resources`
 
-请求参数：`categoryId`（long，可选）、`keyword`（string，可选）、`status`（ENABLED/DISABLED，可选）、`page`（integer，可选，默认 1）、`pageSize`（integer，可选，默认 20）。
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `name` | string | 否 | - | 名称模糊匹配 |
+| `categoryId` | long | 否 | - | 分类 ID |
+| `status` | string | 否 | - | `ENABLED` / `DISABLED` |
+| `page` | long | 否 | 1 | 页码 |
+| `pageSize` | long | 否 | 20 | 每页条数 |
 
 响应 `data`：
+
 ```json
-{"records":[{"resourceId":1001,"categoryId":1,"categoryName":"研修室","name":"A101 研修室","location":"1 楼 A101","capacity":12,"description":"配备投影仪","status":"ENABLED"}],"page":1,"pageSize":20,"total":1}
+{
+  "records": [
+    {
+      "resourceId": 1,
+      "name": "A101 小型研讨室",
+      "categoryName": null,
+      "description": "白板 + 65 寸投屏，适合 4-6 人讨论",
+      "categoryId": 1,
+      "status": "ENABLED",
+      "createdAt": "2026-09-05T09:30:00",
+      "updatedAt": "2026-09-05T09:30:00",
+      "location": "图书馆 1 楼 A101",
+      "capacity": 6
+    }
+  ],
+  "page": 1,
+  "pageSize": 20,
+  "total": 1
+}
 ```
 
-### 资源详情
-`GET /api/resources/{resourceId}`；路径参数：`resourceId`（long，必填）。
-响应 `data`：资源对象，字段同资源列表。
+> `categoryName` 当前实现没有填充，恒为 `null`。
 
-### 新增资源（管理员）
+### 4.2 资源详情
+
+`GET /api/resources/{resourceId}`
+
+响应 `data` 为资源对象，字段同资源列表。
+
+> 当前实现对不存在的资源没有做空值判断，可能返回 `500 COMMON_0009`。
+
+### 4.3 新增资源（管理员）
+
 `POST /api/admin/resources`
 
-请求参数：`{"categoryId":1,"name":"A101 研修室","location":"1 楼 A101","capacity":12,"description":"配备投影仪"}`
-响应 `data`：资源对象，字段同资源列表。
+请求体：
 
-### 修改资源（管理员）
-`PUT /api/admin/resources/{resourceId}`；路径参数：`resourceId`（long，必填）。
-请求参数：同新增资源。响应 `data`：资源对象，字段同资源列表。
+```json
+{
+  "name": "A101 小型研讨室",
+  "description": "白板 + 65 寸投屏",
+  "categoryId": 1,
+  "location": "图书馆 1 楼 A101",
+  "capacity": 6
+}
+```
 
-### 启用/停用资源（管理员）
-`PATCH /api/admin/resources/{resourceId}/status`；路径参数：`resourceId`（long，必填）。
-请求参数：`{"status":"DISABLED"}`
-响应 `data`：`{"resourceId":1001,"status":"DISABLED"}`
+响应 `data` 为 `null`。`name`、`location` 不能为空，`capacity` 必须大于 0，`categoryId` 必须存在。
 
-## 可预约时间段
+### 4.4 修改资源（管理员）
 
-### 查询时间段
-`GET /api/resources/{resourceId}/slots`
+`PATCH /api/admin/resources/{resourceId}`
 
-请求参数：`resourceId`（long，路径必填）、`date`（string，必填，`yyyy-MM-dd`）。
+请求体同新增资源，响应 `data` 为 `null`。
+
+### 4.5 删除资源（管理员）
+
+`DELETE /api/admin/resources/{resourceId}`
+
+响应 `data` 为 `null`。资源不存在返回 `404 RESOURCE_2101`。
+
+> 当前没有“启用/停用资源”接口。
+
+## 五、时间段
+
+### 5.1 分页查询时间段
+
+`GET /api/resources/slots`
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `resourceId` | long | 否 | - | 研修室 ID |
+| `slotDate` | date | 否 | - | 日期，`yyyy-MM-dd` |
+| `startTime` | time | 否 | - | 开始时间下限，`HH:mm:ss` |
+| `endTime` | time | 否 | - | 结束时间上限，`HH:mm:ss` |
+| `status` | string | 否 | - | `AVAILABLE` / `FULL` / `DISABLED` / `EXPIRED` |
+| `page` | int | 否 | 1 | 页码 |
+| `pageSize` | int | 否 | 10 | 每页条数 |
+
+响应 `data` 中的 `records` 为 `ResourceSlot` 实体：
+
+```json
+{
+  "slotId": 4,
+  "resourceId": 1,
+  "startTime": "08:30:00",
+  "endTime": "10:00:00",
+  "slotDate": "2026-11-01",
+  "bookingCapacity": 1,
+  "reservedCount": 0,
+  "version": 0,
+  "status": "AVAILABLE",
+  "createdAt": "2026-10-28T20:01:03",
+  "updatedAt": "2026-10-28T20:01:03"
+}
+```
+
+### 5.2 查询某研修室某天的全部时间段
+
+`GET /api/resources/{resourceId}/slots?date=2026-11-01`
 
 响应 `data`：
+
 ```json
-{"resourceId":1001,"date":"2026-10-08","slots":[{"slotId":90001,"startTime":"09:00:00","endTime":"10:00:00","status":"AVAILABLE","remaining":1},{"slotId":90002,"startTime":"10:00:00","endTime":"11:00:00","status":"FULL","remaining":0}]}
+{
+  "resourceId": 1,
+  "slotDate": "2026-11-01T00:00:00.000+08:00",
+  "slots": [
+    {
+      "slotId": 4,
+      "resourceId": 1,
+      "startTime": "08:30:00",
+      "endTime": "10:00:00",
+      "slotDate": "2026-11-01",
+      "bookingCapacity": 1,
+      "reservedCount": 0,
+      "version": 0,
+      "status": "AVAILABLE",
+      "createdAt": "2026-10-28T20:01:03",
+      "updatedAt": "2026-10-28T20:01:03"
+    }
+  ]
+}
 ```
-`status`：`AVAILABLE` 可预约、`FULL` 已满、`DISABLED` 不可预约、`EXPIRED` 已过期。
 
-## 预约与候补
+> `slotDate` 在 `SlotVO` 中是 `java.util.Date`，示例为示意；实际格式由 Jackson 序列化配置决定。
 
-### 创建预约
+## 六、预约
+
+### 6.1 创建预约
+
 `POST /api/reservations`
 
-请求参数：
+请求体：
+
 ```json
-{"resourceId":1001,"slotId":90001,"date":"2026-10-08","remark":"项目讨论","requestId":"8f6f6d60-2df8-4db8-9f6b-7e1d1f8f1234"}
+{
+  "resourceId": 1,
+  "slotId": 4,
+  "requestId": "req-20261101-u1-01",
+  "remark": "项目讨论"
+}
 ```
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `resourceId` | long | 是 | 研修室 ID |
+| `slotId` | long | 是 | 时间段 ID |
+| `requestId` | string | 是 | 幂等号，1-64 位，仅允许字母、数字、`_`、`-` |
+| `remark` | string | 否 | 备注 |
+
+业务规则：
+
+- 研修室必须处于 `ENABLED` 状态；时间段必须存在、属于该研修室、状态为 `AVAILABLE` 或 `FULL`，且尚未开始
+- 同一用户同一天内，活跃预约时间不能重叠
+- 同一用户相同 `requestId` 重复提交返回同一笔预约；该规则不受时段后续开始或停用影响
+- 相同 `requestId` 用于其他资源或时段时返回 `409 RESERVATION_3009`
+- 名额扣减使用数据库条件更新，Redis 只做前置拦截
+
 响应 `data`：
+
 ```json
-{"reservationId":50001,"resourceId":1001,"slotId":90001,"date":"2026-10-08","startTime":"09:00:00","endTime":"10:00:00","status":"CONFIRMED","createdAt":"2026-10-07T10:00:00+08:00"}
+{
+  "reservationId": 14,
+  "userId": 2,
+  "resourceId": 1,
+  "resourceName": "A101 小型研讨室",
+  "slotId": 4,
+  "slotDate": "2026-11-01",
+  "startTime": "08:30:00",
+  "endTime": "10:00:00",
+  "status": "CONFIRMED",
+  "remark": "项目讨论",
+  "createdAt": "2026-10-31T10:00:00",
+  "cancelledAt": null,
+  "completedAt": null,
+  "checkedInAt": null,
+  "checkinDeadline": "2026-11-01T08:45:00",
+  "canCheckIn": false
+}
 ```
-重复提交同一 `requestId` 返回同一预约；并发冲突或名额已满时返回错误结构，`data` 为 null。
 
-### 加入候补
-`POST /api/waitlists`
+可能错误：
 
-请求参数：`{"resourceId":1001,"slotId":90002,"date":"2026-10-08","requestId":"c4c2a1b0-91e8-4d1c-8d30-7e1d1f8f5678"}`
-响应 `data`：
-```json
-{"waitlistId":70001,"resourceId":1001,"slotId":90002,"date":"2026-10-08","queueNo":3,"status":"WAITING","createdAt":"2026-10-07T10:01:00+08:00"}
-```
+- `409 RESERVATION_3003`：时段已满
+- `409 RESERVATION_3005`：与已有预约时间冲突
+- `400 COMMON_0001`：参数缺失、时段不存在、时段不可预约、已开始等
 
-### 查询我的预约
+### 6.2 查询预约详情
+
+`GET /api/reservations/{reservationId}`
+
+普通用户只能查询自己的预约，管理员可查询任意预约。
+
+- 预约不存在：`404 RESERVATION_3001`
+- 越权：`403 RESERVATION_3002`
+
+### 6.3 查询我的预约
+
 `GET /api/reservations/my`
 
-请求参数：`status`（CONFIRMED/CANCELLED/COMPLETED，可选）、`from`（yyyy-MM-dd，可选）、`to`（yyyy-MM-dd，可选）、`page`（integer，可选，默认 1）、`pageSize`（integer，可选，默认 20）。
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `status` | string | 否 | - | `CONFIRMED` / `CANCELLED` / `COMPLETED` / `EXPIRED` |
+| `startDate` | date | 否 | - | 创建时间起（含），`yyyy-MM-dd` |
+| `endDate` | date | 否 | - | 创建时间止（含），`yyyy-MM-dd` |
+| `page` | int | 否 | 1 | 页码 |
+| `pageSize` | int | 否 | 10 | 每页条数 |
 
-响应 `data`：
-```json
-{"records":[{"reservationId":50001,"resourceId":1001,"resourceName":"A101 研修室","slotId":90001,"date":"2026-10-08","startTime":"09:00:00","endTime":"10:00:00","status":"CONFIRMED","createdAt":"2026-10-07T10:00:00+08:00","cancelledAt":null}],"page":1,"pageSize":20,"total":1}
+响应 `data` 为 `PageResult<ReservationVO>`。
+
+### 6.4 取消预约
+
+`POST /api/reservations/{reservationId}`
+
+无请求体。
+
+状态必须为 `CONFIRMED`，取消后：
+
+- 预约状态置为 `CANCELLED`
+- 回补时间段名额
+- 同步触发候补递补
+
+响应 `data` 为更新后的 `ReservationVO`。
+
+> 响应中没有 `promotedReservationId` 字段；递补结果需要查询候补记录或时间段。
+
+### 6.5 完成预约
+
+`POST /api/reservations/{reservationId}/complete`
+
+状态必须为 `CONFIRMED`；普通用户还要求已经签到，且当前时间在时间段内。完成后名额不回补。
+
+### 6.6 签到
+
+`POST /api/reservations/{reservationId}/checkin`
+
+状态必须为 `CONFIRMED`，且当前时间在：
+
+```text
+[slot.startTime, slot.startTime + check-in-grace-minutes]
 ```
 
-### 取消预约
-`POST /api/reservations/{reservationId}/cancel`；路径参数：`reservationId`（long，必填）。
+默认宽限 15 分钟。响应 `data` 为 `true`。
 
-请求参数：`{"reason":"临时有事"}`
-响应 `data`：`{"reservationId":50001,"status":"CANCELLED","cancelledAt":"2026-10-07T10:20:00+08:00","promotedReservationId":50002}`
-无候补递补时 `promotedReservationId` 为 null；递补成功时为新预约 ID。
+### 6.7 预约状态机
 
-### 查询我的候补
-`GET /api/waitlists/my`
-
-请求参数：`status`（WAITING/PROMOTED/CANCELLED/EXPIRED，可选）、`page`（integer，可选，默认 1）、`pageSize`（integer，可选，默认 20）。
-
-响应 `data`：
-```json
-{"records":[{"waitlistId":70001,"resourceId":1001,"resourceName":"A101 研修室","slotId":90002,"date":"2026-10-08","queueNo":1,"status":"PROMOTED","reservationId":50002,"createdAt":"2026-10-07T10:01:00+08:00","promotedAt":"2026-10-07T10:20:01+08:00"}],"page":1,"pageSize":20,"total":1}
+```text
+CONFIRMED -> CANCELLED
+CONFIRMED -> COMPLETED
+CONFIRMED -> EXPIRED
 ```
 
-## 管理员预约与排队查询
+`CANCELLED`、`COMPLETED`、`EXPIRED` 为终态。
 
-### 查询预约（管理员）
-`GET /api/admin/reservations`
+- `CANCELLED` / `EXPIRED` 回补名额
+- `COMPLETED` 不回补名额
 
-请求参数：`resourceId`（long，可选）、`userId`（long，可选）、`date`（yyyy-MM-dd，可选）、`status`（CONFIRMED/CANCELLED/COMPLETED，可选）、`page`（integer，可选，默认 1）、`pageSize`（integer，可选，默认 20）。
+## 七、候补
 
-响应 `data`：
+### 7.1 加入候补
+
+`POST /api/waitlists`
+
+请求体：
+
 ```json
-{"records":[{"reservationId":50001,"userId":10001,"username":"zhangsan","resourceId":1001,"resourceName":"A101 研修室","slotId":90001,"date":"2026-10-08","startTime":"09:00:00","endTime":"10:00:00","status":"CONFIRMED","createdAt":"2026-10-07T10:00:00+08:00"}],"page":1,"pageSize":20,"total":1}
+{
+  "slotId": 5,
+  "requestId": "req-wl-20261101-u3-01"
+}
 ```
 
-### 查询候补队列（管理员）
-`GET /api/admin/waitlists`
-
-请求参数：`resourceId`（long，可选）、`slotId`（long，可选）、`date`（yyyy-MM-dd，可选）、`status`（WAITING/PROMOTED/CANCELLED/EXPIRED，可选）、`page`（integer，可选，默认 1）、`pageSize`（integer，可选，默认 20）。
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `slotId` | long | 是 | 时间段 ID |
+| `requestId` | string | 是 | 幂等号，非空 |
 
 响应 `data`：
+
 ```json
-{"records":[{"waitlistId":70001,"queueNo":1,"userId":10001,"username":"zhangsan","resourceId":1001,"resourceName":"A101 研修室","slotId":90002,"date":"2026-10-08","status":"WAITING","createdAt":"2026-10-07T10:01:00+08:00","promotedAt":null,"reservationId":null}],"page":1,"pageSize":20,"total":1}
+{
+  "waitlistId": 9,
+  "slotId": 5,
+  "status": "WAITING",
+  "queueNo": 1
+}
 ```
 
-### 查询时段预约/候补汇总（管理员）
-`GET /api/admin/resources/{resourceId}/slots/{slotId}/summary`
+说明：
 
-请求参数：`resourceId`（long，路径必填）、`slotId`（long，路径必填）、`date`（yyyy-MM-dd，必填）。
-响应 `data`：`{"resourceId":1001,"slotId":90002,"date":"2026-10-08","capacity":1,"reserved":1,"remaining":0,"reservationCount":1,"waitingCount":3,"reservations":[],"waitlists":[]}`
+- 研修室必须处于 `ENABLED` 状态，时段尚未开始且确实已经约满
+- 同一用户不能重复加入同一时间段的候补
+- 已有该时段的活跃预约时不能加入候补
+- 相同 `requestId` 重试返回原候补，包括已取消、已过期或已递补的记录
+- 相同 `requestId` 用于其他时段时返回 `409 WAITLIST_4005`
 
-## 状态与错误响应
+可能错误：
 
-- 预约状态：`CONFIRMED` 已确认、`CANCELLED` 已取消、`COMPLETED` 已完成。
-- 候补状态：`WAITING` 排队中、`PROMOTED` 已递补、`CANCELLED` 已取消、`EXPIRED` 已失效。
-- 错误响应示例：`{"code":400,"message":"预约时间段已被占用","data":null,"traceId":"a1b2c3d4"}`。参数错误、并发冲突及业务失败均使用统一响应结构。
+- `409 WAITLIST_4002`：已在候补队列中
+- `409 WAITLIST_4003`：已预约该时段
+- `409 WAITLIST_4005`：requestId 已用于其他候补请求
+- `404 RESOURCE_2101`：时间段不存在（复用资源不存在错误码）
+
+### 7.2 查询我的候补
+
+`GET /api/waitlists/me`
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `status` | string | 否 | - | `WAITING` / `PROMOTED` / `CANCELLED` / `EXPIRED` |
+| `page` | int | 否 | 1 | 页码 |
+| `pageSize` | int | 否 | 10 | 每页条数 |
+
+响应 `data` 为 `PageResult<WaitlistVO>`，记录字段：
+
+```json
+{
+  "waitlistId": 9,
+  "slotId": 5,
+  "status": "WAITING",
+  "queueNo": 1
+}
+```
+
+### 7.3 查询候补详情
+
+`GET /api/waitlists/{waitlistId}`
+
+仅候补记录所属用户可以查询。
+
+响应 `data`：
+
+```json
+{
+  "waitlistId": 9,
+  "userId": 3,
+  "slotId": 5,
+  "requestId": "req-wl-20261101-u3-01",
+  "activeKey": "3:5",
+  "resourceId": 1,
+  "queueNo": 1,
+  "status": "WAITING",
+  "createdAt": "2026-10-31T10:01:00",
+  "promotedAt": null,
+  "updatedAt": "2026-10-31T10:01:00",
+  "cancelledAt": null
+}
+```
+
+> `activeKey` 是内部唯一键，当前会直接返回给客户端。
+
+### 7.4 取消候补
+
+`PATCH /api/waitlists/{waitlistId}/cancel`
+
+无请求体。只有 `WAITING` 状态可以取消。
+
+响应 `data` 为 `null`。
+
+### 7.5 候补状态机
+
+```text
+WAITING -> PROMOTED
+WAITING -> CANCELLED
+WAITING -> EXPIRED
+```
+
+递补由取消/过期预约在同一事务内同步触发：
+
+- 按 `queue_no`、`created_at` 取第一条 `WAITING`
+- 用户不存在、已禁用、已有冲突预约时标记为 `EXPIRED` 并继续取下一条
+- 递补成功生成新的 `CONFIRMED` 预约，并写入 `source_waitlist_id`
+
+## 八、当前用户
+
+### 8.1 查询自己的信息
+
+`GET /api/users/me`
+
+响应 `data`：
+
+```json
+{
+  "userId": 2,
+  "studentNumber": "2023010101",
+  "username": "lisi",
+  "phone": "13800000002",
+  "email": "lisi@stu.resourceflow.edu.cn",
+  "role": "USER",
+  "status": "ENABLED",
+  "createdAt": "2026-09-03T10:12:30",
+  "updatedAt": "2026-09-03T10:12:30"
+}
+```
+
+### 8.2 修改自己的信息
+
+`PATCH /api/users/me`
+
+请求体：
+
+```json
+{
+  "username": "lisi",
+  "studentNumber": "2023010101",
+  "email": "lisi@stu.resourceflow.edu.cn",
+  "phone": "13800000002"
+}
+```
+
+响应 `data` 为 `true`。
+
+### 8.3 删除自己
+
+`DELETE /api/users/me`
+
+响应 `data` 为 `true`。
+
+> 当前实现为物理删除，不是逻辑停用。
+
+## 九、管理员接口
+
+### 9.1 分页查询用户
+
+`GET /api/admin/users`
+
+> 当前实现使用 `@RequestBody UserPageQueryDTO` 接收 GET 请求体，属于非常规用法。
+
+请求体：
+
+```json
+{
+  "username": "lisi",
+  "studentNumber": "2023010101",
+  "pageNum": 1,
+  "pageSize": 10
+}
+```
+
+`username` 模糊匹配，`studentNumber` 精确匹配。响应 `data` 为 `PageResult<UserVO>`。
+
+### 9.2 查询用户详情
+
+`GET /api/admin/users/{userId}`
+
+响应 `data` 为 `UserVO`。
+
+### 9.3 修改用户角色
+
+`PATCH /api/admin/users/{userId}/role?role=ADMIN`
+
+| 参数 | 位置 | 类型 | 说明 |
+|---|---|---|---|
+| `userId` | path | long | 用户 ID |
+| `role` | query | string | `USER` / `ADMIN`（大小写不敏感） |
+
+响应 `data` 为 `true`。
+
+### 9.4 修改用户状态
+
+`PATCH /api/admin/users/{userId}/status?status=ENABLED`
+
+| 参数 | 位置 | 类型 | 说明 |
+|---|---|---|---|
+| `userId` | path | long | 用户 ID |
+| `status` | query | string | `ENABLED` / `DISABLED`（大小写不敏感） |
+
+响应 `data` 为 `true`。
+
+### 9.5 删除用户
+
+`DELETE /api/admin/users/{userId}`
+
+响应 `data` 为 `true`。
+
+### 9.6 修改预约状态
+
+`PATCH /api/admin/reservations/{reservationId}/status?status=COMPLETED`
+
+| 参数 | 位置 | 类型 | 说明 |
+|---|---|---|---|
+| `reservationId` | path | long | 预约 ID |
+| `status` | query | string | 目标状态，必须符合状态机 |
+
+响应 `data` 为 `ReservationVO`。非法流转返回 `409 RESERVATION_3006` 或 `400 COMMON_0001`。
+
+### 9.7 取消预约
+
+`POST /api/admin/reservations/{reservationId}/cancel`
+
+请求体可选：
+
+```json
+{
+  "reason": "临时有事"
+}
+```
+
+> `reason` 当前不会落库。
+
+响应 `data` 为 `ReservationVO`。
+
+### 9.8 代签到
+
+`PATCH /api/admin/reservations/{reservationId}/check-in`
+
+响应 `data` 为 `true`。
+
+## 十、数据模型
+
+### 10.1 ReservationVO
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `reservationId` | long | 预约 ID |
+| `userId` | long | 用户 ID |
+| `resourceId` | long | 研修室 ID |
+| `resourceName` | string | 研修室名称 |
+| `slotId` | long | 时间段 ID |
+| `slotDate` | date | 预约日期 |
+| `startTime` | time | 开始时间 |
+| `endTime` | time | 结束时间 |
+| `status` | string | `CONFIRMED` / `CANCELLED` / `COMPLETED` / `EXPIRED` |
+| `remark` | string | 备注 |
+| `createdAt` | datetime | 创建时间 |
+| `cancelledAt` | datetime | 取消时间 |
+| `completedAt` | datetime | 完成时间 |
+| `checkedInAt` | datetime | 签到时间 |
+| `checkinDeadline` | datetime | 签到截止时间 |
+| `canCheckIn` | boolean | 当前是否可签到 |
+
+> `ReservationVO` 类中还声明了 `confirmedAt`、`expiredAt`、`cancelReason`，但当前 `toVO` 未赋值，返回时恒为 `null`。
+
+### 10.2 UserVO
+
+`userId`、`studentNumber`、`username`、`phone`、`email`、`role`、`status`、`createdAt`、`updatedAt`。
+
+### 10.3 WaitlistVO
+
+`waitlistId`、`slotId`、`status`、`queueNo`。
+
+### 10.4 WaitListDetailVO
+
+`waitlistId`、`userId`、`slotId`、`requestId`、`activeKey`、`resourceId`、`queueNo`、`status`、`createdAt`、`promotedAt`、`updatedAt`、`cancelledAt`。
+
+## 十一、错误码
+
+| 业务码 | HTTP | 含义 |
+|---|---|---|
+| `COMMON_0001` | 400 | 请求参数不合法 |
+| `COMMON_0002` | 401 | 未登录或登录状态已失效 |
+| `COMMON_0003` | 403 | 无权执行该操作 |
+| `COMMON_0009` | 500 | 服务器内部错误 |
+| `AUTH_1001` | 401 | 用户名或密码错误 |
+| `AUTH_1002` | 403 | 用户已被禁用 |
+| `AUTH_1003` | 409 | 用户名已存在 |
+| `USER_1101` | 404 | 用户不存在 |
+| `CATEGORY_2001` | 404 | 分类不存在 |
+| `CATEGORY_2002` | 409 | 分类名称已存在 |
+| `CATEGORY_2003` | 409 | 分类下存在资源，无法删除 |
+| `RESOURCE_2101` | 404 | 资源不存在 |
+| `RESERVATION_3001` | 404 | 预约不存在 |
+| `RESERVATION_3002` | 403 | 无权操作他人的预约 |
+| `RESERVATION_3003` | 409 | 该时段已约满，可加入候补 |
+| `RESERVATION_3004` | 500 | 创建预约失败 |
+| `RESERVATION_3005` | 409 | 该时段与已有预约冲突 |
+| `RESERVATION_3006` | 409 | 当前预约状态不允许该操作 |
+| `RESERVATION_3007` | 409 | 预约状态已被并发修改，请刷新后重试 |
+| `RESERVATION_3009` | 409 | requestId 已用于其他预约请求 |
+| `WAITLIST_4001` | 404 | 候补记录不存在 |
+| `WAITLIST_4002` | 409 | 你已在该时段的候补队列中 |
+| `WAITLIST_4003` | 409 | 你已预约该时段 |
+| `WAITLIST_4004` | 409 | 当前候补状态不允许该操作 |
+| `WAITLIST_4005` | 409 | requestId 已用于其他候补请求 |
+
+## 十二、尚未实现的接口
+
+以下能力在旧版文档中出现，但当前代码没有对应接口：
+
+- 管理员分页查询预约
+- 管理员查询候补队列
+- 管理员查询时段预约/候补汇总
+- 启用/停用资源
+- 取消预约响应中的 `promotedReservationId`
+- 候补过期清理的定时任务（`WaitlistService#expireWaitlists` 存在，但未挂 `@Scheduled`）
+
+## 十三、定时任务
+
+| 任务 | 频率 | 行为 |
+|---|---|---|
+| `ReservationStatusTask#expiredNoShow` | 每 1 分钟（fixedDelay） | 将超过签到宽限期仍未签到的 `CONFIRMED` 预约置为 `EXPIRED`，清空 `active_key`、回补占用计数并将时段置为 `EXPIRED`；时段已开始，不再触发候补递补 |
+| `ReservationStatusTask#completeFinishedReservations` | 每 1 分钟（fixedDelay） | 将已签到且时间段已结束的 `CONFIRMED` 预约置为 `COMPLETED` |

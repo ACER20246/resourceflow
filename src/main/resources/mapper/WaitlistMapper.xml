@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.github.acer20246.resourceflow.mapper.WaitlistMapper">
+    <!--    查询指定时间段的第一个等待中的候补条目-->
+    <select id="selectFirstWaitingBySlotId" resultType="com.github.acer20246.resourceflow.entity.Waitlist">
+        select * from waitlist
+        where slot_id = #{slotId} and status = 'WAITING'
+        order by queue_no, created_at asc
+        limit 1 FOR UPDATE
+    </select>
+
+    <!--
+      状态变更一律用条件更新：WHERE 中带上当前状态，影响行数为 0 即表示已被并发修改。
+      同时必须在 SQL 里显式 active_key = NULL —— MyBatis-Plus 的 updateById 默认忽略 null 字段，
+      用实体更新会导致唯一键 uk_waitlists_active_key 永远不被释放。
+    -->
+    <update id="cancelWaiting">
+        UPDATE waitlist
+        SET status      = 'CANCELLED',
+            active_key  = NULL,
+            cancelled_at = #{now},
+            updated_at  = #{now}
+        WHERE waitlist_id = #{waitlistId}
+          AND user_id = #{userId}
+          AND status = 'WAITING'
+    </update>
+
+    <update id="markPromoted">
+        UPDATE waitlist
+        SET status     = 'PROMOTED',
+            active_key = NULL,
+            promoted_at = #{now},
+            updated_at  = #{now}
+        WHERE waitlist_id = #{waitlistId}
+          AND status = 'WAITING'
+    </update>
+
+    <update id="expireWaitingBefore">
+        UPDATE waitlist w
+        JOIN resource_slot s ON w.slot_id = s.slot_id
+        SET w.status     = 'EXPIRED',
+            w.active_key = NULL,
+            w.updated_at = #{now}
+        WHERE w.status = 'WAITING'
+          AND (s.slot_date &lt; #{today}
+               OR (s.slot_date = #{today} AND s.start_time &lt;= #{nowTime}))
+    </update>
+</mapper>

@@ -9,6 +9,7 @@ CREATE TABLE `user` (
                         `password` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '加密后的密码',
                         `role` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'USER' COMMENT '用户角色：USER/ADMIN',
                         `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ENABLED' COMMENT '账号状态：ENABLED/DISABLED',
+                        `token_version` int NOT NULL DEFAULT 0 COMMENT '令牌版本',
                         `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
                         `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
                         PRIMARY KEY (`user_id`),
@@ -157,3 +158,4 @@ CREATE TABLE `operation_log` (
                                  KEY `idx_logs_request_id` (`request_id`),
                                  CONSTRAINT `ck_logs_result` CHECK ((`result` in (_utf8mb4'SUCCESS',_utf8mb4'FAILURE')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统操作日志表';
+

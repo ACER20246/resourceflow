@@ -1,39 +1,35 @@
-package com.github.acer20246.resourceflow.controller;
+package com.github.acer20246.resourceflow.controller.admin;
+import com.github.acer20246.resourceflow.common.enums.Status;
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.UserPageQueryDTO;
-import com.github.acer20246.resourceflow.entity.User;
 import com.github.acer20246.resourceflow.service.UserService;
 import com.github.acer20246.resourceflow.vo.UserVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springdoc.core.annotations.ParameterObject;
-import org.springframework.beans.BeanUtils;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/admin/users")
 @Slf4j
-@Tag(name = "管理员接口", description = "管理员相关接口")
+@Tag(name = "管理员-用户接口", description = "管理员用户管理相关接口")
 @RequiredArgsConstructor
-public class AdminController {
+public class AdminUserController {
 
     private final UserService userService;
 
     @Operation(summary = "分页查询用户")
     @GetMapping
-    public PageResult<UserVO> listUsers(@RequestBody UserPageQueryDTO queryDTO) {
+    public PageResult<UserVO> listUsers(UserPageQueryDTO queryDTO) {
         log.info("查询用户, queryDTO: {}", queryDTO);
         return userService.listUsers(queryDTO);
     }
 
     @PatchMapping("/{userId}/role")
-    @Operation(summary = "修改用户角色")
-    public Boolean changeUserRole(@PathVariable Long userId, @RequestParam Integer role) {
+    @Operation(summary = "修改用户角色", description = "role 为 USER 或 ADMIN")
+    public Boolean changeUserRole(@PathVariable Long userId, @RequestParam UserRole role) {
         log.info("修改用户角色, userId: {}, role: {}", userId, role);
         return userService.changeUserRole(userId, role);
     }
@@ -49,15 +45,12 @@ public class AdminController {
     @Operation(summary = "根据用户id查询用户信息")
     public UserVO findByUserId(@PathVariable Long userId){
         log.info("查询用户信息, userId: {}", userId);
-        User user = userService.findByUserId(userId);
-        UserVO userVO = UserVO.builder().build();
-        BeanUtils.copyProperties(user, userVO);
-        return userVO;
+        return userService.findByUserId(userId);
     }
 
-    @Operation(summary = "修改用户状态")
+    @Operation(summary = "修改用户状态", description = "status 为 ENABLED 或 DISABLED")
     @PatchMapping("/{userId}/status")
-    public Boolean changeUserStatus(@PathVariable Long userId, @RequestParam Integer status) {
+    public Boolean changeUserStatus(@PathVariable Long userId, @RequestParam Status status) {
         log.info("修改用户状态, userId: {}, status: {}", userId, status);
         userService.changeUserStatus(userId, status);
         return true;

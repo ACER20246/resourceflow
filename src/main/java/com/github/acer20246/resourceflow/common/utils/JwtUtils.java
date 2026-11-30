@@ -18,13 +18,14 @@ public class JwtUtils {
      * 生成jwt
      * @return
      */
-    public String createJWT(Long userId,String role) {
+    public String createJWT(Long userId, String role, Integer tokenVersion) {
         SecretKey key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
         long expMills = System.currentTimeMillis() + jwtExpirationMillis;
         return Jwts.builder()
                 .signWith(key)
                 .subject(String.valueOf(userId))
                 .claim("role", role)
+                .claim("tokenVersion", tokenVersion)
                 .expiration(new java.util.Date(expMills))
                 .compact();
     }

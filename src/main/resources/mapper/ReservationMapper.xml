@@ -47,14 +47,20 @@
             updated_at    = #{now}
         WHERE reservation_id = #{reservationId}
           AND status = #{expected}
+          <if test="target == 'CANCELLED'">
+              AND checked_in_at IS NULL
+          </if>
     </update>
 
     <update id="expireUncheckedIn">
         UPDATE reservation r join resource_slot s on r.slot_id = s.slot_id
-        SET status = 'EXPIRED',expired_at = #{now}
-        WHERE reservation_id = #{reservationId}
-          AND status = 'CONFIRMED'
-          AND checked_in_at IS NULL
+        SET r.status     = 'EXPIRED',
+            r.active_key = NULL,
+            r.expired_at = #{now},
+            r.updated_at = #{now}
+        WHERE r.reservation_id = #{reservationId}
+          AND r.status = 'CONFIRMED'
+          AND r.checked_in_at IS NULL
           AND TIMESTAMP(s.slot_date, s.start_time) &lt;= DATE_SUB(#{now}, INTERVAL #{graceMinutes} MINUTE)
     </update>
 
@@ -81,6 +87,31 @@
           AND r.checked_in_at IS NULL
         ORDER BY r.reservation_id
         LIMIT #{limit}
+    </select>
+
+    <select id="getReservation" resultType="com.github.acer20246.resourceflow.vo.ReservationVO">
+        SELECT r.*, s.resource_id, s.slot_date, s.start_time, s.end_time, res.name AS resource_name
+        FROM reservation r
+        JOIN resource_slot s ON r.slot_id = s.slot_id
+        JOIN resource res ON s.resource_id = res.resource_id
+        <where>
+            <if test="userId != null">
+                AND r.user_id = #{userId}
+            </if>
+            <if test="query.status != null">
+                AND r.status = #{query.status}
+            </if>
+            <if test="query.resourceName != null and query.resourceName.trim() != ''">
+                AND res.name LIKE CONCAT('%', #{query.resourceName}, '%')
+            </if>
+            <if test="from != null">
+                AND r.created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+                AND r.created_at &lt; #{to}
+            </if>
+        </where>
+        ORDER BY r.created_at DESC
     </select>
 
 

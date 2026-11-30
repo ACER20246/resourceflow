@@ -2,10 +2,13 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.ResourceDTO;
 import com.github.acer20246.resourceflow.dto.ResourcePageQueryDTO;
+import com.github.acer20246.resourceflow.dto.ResourceSlotDTO;
 import com.github.acer20246.resourceflow.entity.Category;
 import com.github.acer20246.resourceflow.entity.Resource;
 import com.github.acer20246.resourceflow.mapper.CategoryMapper;
@@ -37,7 +40,8 @@ public class ResourceServiceImpl implements ResourceService {
         LambdaQueryWrapper<Resource> wrapper = new LambdaQueryWrapper<>();
         wrapper.like(queryDTO.getName() != null && !queryDTO.getName().isBlank(), Resource::getName, queryDTO.getName())
                 .eq(queryDTO.getCategoryId() != null , Resource::getCategoryId, queryDTO.getCategoryId())
-                .eq(queryDTO.getStatus() != null , Resource::getStatus, queryDTO.getStatus())
+                .eq(queryDTO.getStatus() != null, Resource::getStatus,
+                        queryDTO.getStatus() == null ? null : queryDTO.getStatus().name())
                 .orderByDesc(Resource::getCreatedAt);
         resourceMapper.selectPage(page, wrapper);
         List<ResourceVO> records = page.getRecords().stream()
@@ -80,7 +84,7 @@ public class ResourceServiceImpl implements ResourceService {
 
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
-            throw new BusinessException("资源不存在");
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         validateResource(resourceDTO);
         validateCategoryId(resourceDTO.getCategoryId());
@@ -90,22 +94,28 @@ public class ResourceServiceImpl implements ResourceService {
     }
 
     /**
-     * 删除资源
-     * @param resourceId
+     * 逻辑删除（停用）资源，保留历史预约关联，已有预约由定时任务自然收敛。
+     * @param resourceId 资源 ID
      */
     @Override
     public void deleteResource(Long resourceId) {
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
-            throw new BusinessException("资源不存在");
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
-        resourceMapper.deleteById(resourceId);
+        resource.setStatus(Status.DISABLED.name());
+        resource.setUpdatedAt(LocalDateTime.now());
+        resourceMapper.updateById(resource);
     }
 
     @Override
     public ResourceVO getResource(Long resourceId) {
         log.info("查询资源详情：{}", resourceId);
-        return convertToResourceVO(resourceMapper.selectById(resourceId));
+        Resource resource = resourceMapper.selectById(resourceId);
+        if (resource == null) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        return convertToResourceVO(resource);
     }
 
     /**
@@ -137,7 +147,7 @@ public class ResourceServiceImpl implements ResourceService {
     private void validateCategoryId(Long CategoryId) {
         Category category = categoryMapper.selectById(CategoryId);
         if (category == null) {
-            throw new BusinessException("分类不存在");
+            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
     }
 

@@ -11,17 +11,10 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class UserPageQueryDTO {
+public class UserPageQueryDTO extends PageQuery{
     @Schema(description = "姓名")
     private String username;
 
     @Schema(description = "学号")
     private String studentNumber;
-
-
-    @Schema(description = "页码")
-    private Integer pageNum;
-
-    @Schema(description = "每页数量")
-    private Integer pageSize;
 }
