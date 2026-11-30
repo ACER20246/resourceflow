@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.utils.JwtUtils;
 import com.github.acer20246.resourceflow.dto.AuthLoginDTO;
@@ -50,7 +51,7 @@ class AuthServiceImplTest {
         user.setPassword("hashed-password");
         user.setPhone("13800138000");
         user.setRole("USER");
-        user.setStatus("ENABLED");
+        user.setStatus(Status.ENABLED);
         return user;
     }
 
@@ -61,7 +62,7 @@ class AuthServiceImplTest {
         User user = buildUser();
         when(authMapper.getByUsername("zhangsan")).thenReturn(user);
         when(passwordEncoder.matches("Password123", "hashed-password")).thenReturn(true);
-        when(jwtUtils.createJWT(10001L, "USER")).thenReturn("token-abc");
+        when(jwtUtils.createJWT(10001L, "USER", user.getTokenVersion())).thenReturn("token-abc");
 
         // act
         AuthLoginVO vo = authService.login(new AuthLoginDTO("zhangsan", "Password123"));
@@ -102,7 +103,7 @@ class AuthServiceImplTest {
     void loginWithDisabledUser() {
         // arrange
         User user = buildUser();
-        user.setStatus("DISABLED");
+        user.setStatus(Status.DISABLED);
         when(authMapper.getByUsername("zhangsan")).thenReturn(user);
         when(passwordEncoder.matches("Password123", "hashed-password")).thenReturn(true);
 
@@ -137,7 +138,7 @@ class AuthServiceImplTest {
         assertThat(saved.getPhone()).isEqualTo("13800138000");
         assertThat(saved.getStudentNumber()).isEqualTo("2026001");
         assertThat(saved.getRole()).isEqualTo("USER");
-        assertThat(saved.getStatus()).isEqualTo("ENABLED");
+        assertThat(saved.getStatus()).isEqualTo(Status.ENABLED);
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isEqualTo(saved.getCreatedAt());
     }

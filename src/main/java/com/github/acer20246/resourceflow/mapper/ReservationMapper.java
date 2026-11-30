@@ -1,7 +1,10 @@
 package com.github.acer20246.resourceflow.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.dto.ReservationPageQueryDTO;
 import com.github.acer20246.resourceflow.entity.Reservation;
+import com.github.acer20246.resourceflow.vo.ReservationVO;
 import com.github.acer20246.resourceflow.vo.SlotConflictVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -77,4 +80,12 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
     List<Reservation> selectExpiredCheckIn(@Param("now") LocalDateTime now, @Param("limit") int limit,long gracePeriodMinutes);
 
     int expireUncheckedIn(@Param("reservationId") Long reservationId, @Param("now") LocalDateTime now, @Param("graceMinutes") long graceMinutes);
+
+
+    void getReservation(
+            Page<ReservationVO> page,
+            @Param("userId") Long userId,
+            @Param("query") ReservationPageQueryDTO query,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 }

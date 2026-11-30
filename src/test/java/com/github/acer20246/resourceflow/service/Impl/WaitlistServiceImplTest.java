@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.dto.WaitlistDTO;
 import com.github.acer20246.resourceflow.entity.Reservation;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.entity.User;
@@ -11,12 +12,14 @@ import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
 import com.github.acer20246.resourceflow.mapper.UserMapper;
 import com.github.acer20246.resourceflow.mapper.WaitlistMapper;
 import com.github.acer20246.resourceflow.service.ReservationTxService;
+import com.github.acer20246.resourceflow.vo.WaitlistVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -63,6 +66,92 @@ class WaitlistServiceImplTest {
 
     @InjectMocks
     private WaitlistServiceImpl waitlistService;
+
+    // ── 加入候补：持久化幂等与可约性 ─────────────────────────────
+
+    @Test
+    @DisplayName("加入候补：历史记录已取消时仍返回原结果，不再校验时段")
+    void joinReturnsPersistedResultBeforeSlotValidation() {
+        Waitlist existing = waitlist(USER_ID, "CANCELLED");
+        when(waitlistMapper.selectOne(any())).thenReturn(existing);
+
+        WaitlistVO result = waitlistService.joinWaitlist(
+                new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
+
+        assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
+        assertThat(result.getStatus()).isEqualTo("CANCELLED");
+        verify(resourceSlotMapper, never()).selectByIdForUpdate(anyLong());
+        verify(reservationTxService, never()).validateWaitlistSlot(any());
+    }
+
+    @Test
+    @DisplayName("加入候补：取得时段锁后先复查历史结果，再校验当前状态")
+    void joinRechecksIdempotencyBeforeValidatingLockedSlot() {
+        Waitlist existing = waitlist(USER_ID, "CANCELLED");
+        ResourceSlot lockedSlot = futureSlot();
+        when(resourceSlotMapper.selectByIdForUpdate(SLOT_ID)).thenReturn(lockedSlot);
+        when(waitlistMapper.selectOne(any())).thenReturn(null, existing);
+
+        WaitlistVO result = waitlistService.joinWaitlist(
+                new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
+
+        assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
+        assertThat(result.getStatus()).isEqualTo("CANCELLED");
+        verify(resourceSlotMapper).selectByIdForUpdate(SLOT_ID);
+        verify(reservationTxService, never()).validateWaitlistSlot(any());
+    }
+
+    @Test
+    @DisplayName("加入候补：相同 requestId 用于其他时段时返回幂等冲突")
+    void joinRejectsReusedRequestIdForAnotherSlot() {
+        Waitlist existing = waitlist(USER_ID, "WAITING");
+        when(waitlistMapper.selectOne(any())).thenReturn(existing);
+
+        assertThatThrownBy(() -> waitlistService.joinWaitlist(
+                new WaitlistDTO(SLOT_ID + 1, existing.getRequestId()), USER_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.WAITLIST_REQUEST_CONFLICT);
+
+        verify(resourceSlotMapper, never()).selectByIdForUpdate(anyLong());
+    }
+
+    @Test
+    @DisplayName("加入候补：新请求在已满且未来的时段中成功排队")
+    void joinCreatesWaitlistForFullFutureSlot() {
+        ResourceSlot slot = futureSlot();
+        slot.setReservedCount(1);
+        when(resourceSlotMapper.selectByIdForUpdate(SLOT_ID)).thenReturn(slot);
+        when(waitlistMapper.selectMaxQueueNo(SLOT_ID)).thenReturn(1);
+        when(waitlistMapper.insert(any(Waitlist.class))).thenReturn(1);
+
+        WaitlistVO result = waitlistService.joinWaitlist(
+                new WaitlistDTO(SLOT_ID, "req-new-join"), USER_ID);
+
+        assertThat(result.getSlotId()).isEqualTo(SLOT_ID);
+        assertThat(result.getStatus()).isEqualTo("WAITING");
+        assertThat(result.getQueueNo()).isEqualTo(1);
+        verify(reservationTxService).validateWaitlistSlot(slot);
+    }
+
+    @Test
+    @DisplayName("加入候补：唯一键冲突后重新读取并返回已提交结果")
+    void joinRecoversPersistedResultAfterDuplicateKey() {
+        ResourceSlot slot = futureSlot();
+        slot.setReservedCount(1);
+        Waitlist existing = waitlist(USER_ID, "WAITING");
+        when(resourceSlotMapper.selectByIdForUpdate(SLOT_ID)).thenReturn(slot);
+        when(waitlistMapper.selectOne(any())).thenReturn(null, null, existing);
+        when(waitlistMapper.selectMaxQueueNo(SLOT_ID)).thenReturn(1);
+        when(waitlistMapper.insert(any(Waitlist.class)))
+                .thenThrow(new DuplicateKeyException("duplicate requestId"));
+
+        WaitlistVO result = waitlistService.joinWaitlist(
+                new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
+
+        assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
+        verify(reservationTxService).validateWaitlistSlot(slot);
+    }
 
     // ── 取消候补 ────────────────────────────────────────────────
 
@@ -140,14 +229,14 @@ class WaitlistServiceImplTest {
     // ── 过期清理 ────────────────────────────────────────────────
 
     @Test
-    @DisplayName("过期清理：单条批量 UPDATE 完成并清空 active_key")
+    @DisplayName("过期清理：按时段开始时间单条批量 UPDATE 完成并清空 active_key")
     void expireWaitlistsUsesBulkUpdate() {
-        when(waitlistMapper.expireWaitingBefore(any(LocalDateTime.class), any(LocalDateTime.class)))
+        when(waitlistMapper.expireWaitingBefore(any(LocalDate.class), any(LocalTime.class), any(LocalDateTime.class)))
                 .thenReturn(3);
 
         assertThat(waitlistService.expireWaitlists()).isEqualTo(3);
 
-        verify(waitlistMapper).expireWaitingBefore(any(LocalDateTime.class), any(LocalDateTime.class));
+        verify(waitlistMapper).expireWaitingBefore(any(LocalDate.class), any(LocalTime.class), any(LocalDateTime.class));
         verify(waitlistMapper, never()).updateById(any(Waitlist.class));
     }
 
@@ -183,7 +272,7 @@ class WaitlistServiceImplTest {
         User user = new User();
         user.setUserId(USER_ID);
         user.setUsername("waitlist-user");
-        user.setStatus("ENABLED");
+        user.setStatus(com.github.acer20246.resourceflow.common.enums.Status.ENABLED);
         return user;
     }
 }

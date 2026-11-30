@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.entity;
 
+import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -14,7 +15,7 @@ import java.time.LocalDateTime;
   记录研修室时间段已满时，用户按照先来先服务原则加入的候补队列
  */
 public class Waitlist {
-    @TableId(value = "waitlist_id")
+    @TableId(value = "waitlist_id", type = IdType.AUTO)
     private Long waitlistId;
     private Long userId;
     private Long slotId;

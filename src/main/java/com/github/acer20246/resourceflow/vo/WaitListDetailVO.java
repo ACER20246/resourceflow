@@ -17,7 +17,6 @@ public class WaitListDetailVO {
     private Long slotId;
     // 候补时间段
     private String requestId;
-    private String activeKey;
     // 活跃键
     private Long resourceId;
     // 资源ID

@@ -16,4 +16,6 @@ public interface WaitlistService {
     void cancelWaitlist(Long waitlistId, Long aLong);
 
     Boolean promoteNext(Long slotId);
+
+    int expireWaitlists();
 }

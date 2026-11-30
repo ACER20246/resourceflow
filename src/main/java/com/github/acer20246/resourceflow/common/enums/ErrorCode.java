@@ -27,7 +27,6 @@ public enum ErrorCode {
     BAD_REQUEST("COMMON_0001", "请求参数不合法", HttpStatus.BAD_REQUEST),
     UNAUTHORIZED("COMMON_0002", "未登录或登录状态已失效", HttpStatus.UNAUTHORIZED),
     FORBIDDEN("COMMON_0003", "无权执行该操作", HttpStatus.FORBIDDEN),
-    SERVICE_UNAVAILABLE("COMMON_0008", "服务暂时不可用，请稍后重试", HttpStatus.SERVICE_UNAVAILABLE),
     INTERNAL_ERROR("COMMON_0009", "服务器内部错误", HttpStatus.INTERNAL_SERVER_ERROR),
 
     // ===== 认证 10xx =====
@@ -45,6 +44,8 @@ public enum ErrorCode {
 
     // ===== 资源 21xx =====
     RESOURCE_NOT_FOUND("RESOURCE_2101", "资源不存在", HttpStatus.NOT_FOUND),
+    RESOURCE_SLOT_CONCURRENT_MODIFIED("RESOURCE_2102", "资源时段已被并发修改，请刷新后重试", HttpStatus.CONFLICT),
+    RESOURCE_SLOT_NOT_FOUND("RESOURCE_2103", "资源时段不存在", HttpStatus.NOT_FOUND),
 
     // ===== 预约 30xx =====
     RESERVATION_NOT_FOUND("RESERVATION_3001", "预约不存在", HttpStatus.NOT_FOUND),
@@ -53,14 +54,15 @@ public enum ErrorCode {
     RESERVATION_OVERLAP("RESERVATION_3005", "该时段与已有预约冲突", HttpStatus.CONFLICT),
     RESERVATION_STATUS_INVALID("RESERVATION_3006", "当前预约状态不允许该操作", HttpStatus.CONFLICT),
     RESERVATION_CONCURRENT_MODIFIED("RESERVATION_3007", "预约状态已被并发修改，请刷新后重试", HttpStatus.CONFLICT),
-    RESERVATION_IN_PROGRESS("RESERVATION_3008", "请求正在处理中，请勿重复提交", HttpStatus.CONFLICT),
+    RESERVATION_REQUEST_CONFLICT("RESERVATION_3009", "requestId 已用于其他预约请求", HttpStatus.CONFLICT),
     RESERVATION_CREATE_FAILED("RESERVATION_3004", "创建预约失败", HttpStatus.INTERNAL_SERVER_ERROR),
 
     // ===== 候补 40xx =====
     WAITLIST_NOT_FOUND("WAITLIST_4001", "候补记录不存在", HttpStatus.NOT_FOUND),
     WAITLIST_ALREADY_JOINED("WAITLIST_4002", "你已在该时段的候补队列中", HttpStatus.CONFLICT),
     WAITLIST_ALREADY_RESERVED("WAITLIST_4003", "你已预约该时段", HttpStatus.CONFLICT),
-    WAITLIST_STATUS_INVALID("WAITLIST_4004", "当前候补状态不允许该操作", HttpStatus.CONFLICT);
+    WAITLIST_STATUS_INVALID("WAITLIST_4004", "当前候补状态不允许该操作", HttpStatus.CONFLICT),
+    WAITLIST_REQUEST_CONFLICT("WAITLIST_4005", "requestId 已用于其他候补请求", HttpStatus.CONFLICT);
 
 
     private final String code;

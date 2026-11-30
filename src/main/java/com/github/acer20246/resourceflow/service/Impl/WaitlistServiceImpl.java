@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.WaitlistDTO;
 import com.github.acer20246.resourceflow.dto.WaitlistPageQueryDTO;
@@ -25,7 +27,9 @@ import com.github.acer20246.resourceflow.vo.WaitlistVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -55,21 +59,30 @@ public class WaitlistServiceImpl implements WaitlistService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WaitlistVO joinWaitlist(WaitlistDTO item, Long aLong) {
-        // TODO: Implement the logic to join the waitlist
-        if(item.getSlotId() == null || item.getRequestId() == null || item.getRequestId().isEmpty()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        validateJoinRequest(item, aLong);
+
+        // 历史结果优先于当前时段状态，已取消、已过期或已递补的请求也能安全重试。
+        Waitlist persisted = findByRequestId(aLong, item.getRequestId());
+        if (persisted != null) {
+            return toVOForRequest(persisted, item);
         }
+
         ResourceSlot slot = resourceSlotMapper.selectByIdForUpdate(item.getSlotId());
-        if(slot == null) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+
+        // 等待时段锁期间首个请求可能已经提交。必须先复查历史结果，再判断当前时段状态；
+        // 否则后续取消、递补、停用或时间推进会使幂等重试被错误拒绝。
+        persisted = findByRequestId(aLong, item.getRequestId());
+        if (persisted != null) {
+            return toVOForRequest(persisted, item);
         }
-        if(isUserInWaitlist(aLong, item.getSlotId())) {
+        reservationTxService.validateWaitlistSlot(slot);
+        if (isUserInWaitlist(aLong, item.getSlotId())) {
             throw new BusinessException(ErrorCode.WAITLIST_ALREADY_JOINED);
         }
-        if(isUserInReservation(aLong, item.getSlotId())) {
+        if (isUserInReservation(aLong, item.getSlotId())) {
             throw new BusinessException(ErrorCode.WAITLIST_ALREADY_RESERVED);
         }
-        int nextQueueNo = waitlistMapper.selectMaxQueueNo(slot.getSlotId());
+
         Waitlist newWaitlist = new Waitlist();
         BeanUtils.copyProperties(item, newWaitlist);
         newWaitlist.setUserId(aLong);
@@ -78,17 +91,46 @@ public class WaitlistServiceImpl implements WaitlistService {
         newWaitlist.setUpdatedAt(LocalDateTime.now());
         newWaitlist.setStatus(STATUS_WAITING);
         newWaitlist.setActiveKey(aLong + ":" + item.getSlotId());
-        newWaitlist.setQueueNo(nextQueueNo);
-        if(waitlistMapper.insert(newWaitlist)==0) {
-            throw new RuntimeException("加入失败");
+        newWaitlist.setQueueNo(waitlistMapper.selectMaxQueueNo(slot.getSlotId()));
+        try {
+            if (waitlistMapper.insert(newWaitlist) == 0) {
+                throw new IllegalStateException("加入候补失败");
+            }
+        } catch (DuplicateKeyException e) {
+            Waitlist existing = findByRequestId(aLong, item.getRequestId());
+            if (existing != null) {
+                return toVOForRequest(existing, item);
+            }
+            throw e;
         }
-        return WaitlistVO.builder()
-                .waitlistId(newWaitlist.getWaitlistId())
-                .slotId(newWaitlist.getSlotId())
-                .status(newWaitlist.getStatus())
-                .queueNo(newWaitlist.getQueueNo())
-                .build();
+        return convertToWaitlistVO(newWaitlist);
+    }
 
+    private void validateJoinRequest(WaitlistDTO item, Long userId) {
+        if (userId == null || item == null || item.getSlotId() == null
+                || item.getRequestId() == null || item.getRequestId().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        try {
+            ReservationKeys.validateRequestId(item.getRequestId());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(e.getMessage(), ErrorCode.BAD_REQUEST, e);
+        }
+    }
+
+    private Waitlist findByRequestId(Long userId, String requestId) {
+        return waitlistMapper.selectOne(new LambdaQueryWrapper<Waitlist>()
+                .eq(Waitlist::getUserId, userId)
+                .eq(Waitlist::getRequestId, requestId)
+                // 锁读既能串行化同一幂等号，也能在唯一键冲突后读到另一事务的最新提交。
+                .last("LIMIT 1 FOR UPDATE"));
+    }
+
+    private WaitlistVO toVOForRequest(Waitlist waitlist, WaitlistDTO item) {
+        if (!Objects.equals(waitlist.getSlotId(), item.getSlotId())) {
+            throw new BusinessException(ErrorCode.WAITLIST_REQUEST_CONFLICT);
+        }
+        return convertToWaitlistVO(waitlist);
     }
 
     @Override
@@ -99,7 +141,8 @@ public class WaitlistServiceImpl implements WaitlistService {
         Page<Waitlist> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<Waitlist> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(aLong != null, Waitlist::getUserId, aLong)
-                .eq(query.getStatus() != null, Waitlist::getStatus, query.getStatus());
+                .eq(query.getStatus() != null, Waitlist::getStatus,
+                        query.getStatus() == null ? null : query.getStatus().name());
         List<WaitlistVO> waitlistPage = waitlistMapper.selectPage(page, wrapper).getRecords().stream()
                 .map(this::convertToWaitlistVO)
                 .collect(Collectors.toList());
@@ -151,7 +194,8 @@ public class WaitlistServiceImpl implements WaitlistService {
      * @return 提升后的等待列表详情，如果没有等待用户则返回 null
      */
     @Override
-    @Transactional(rollbackFor = Exception.class, noRollbackFor = BusinessException.class)
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = BusinessException.class,
+            isolation = Isolation.READ_COMMITTED)
     public Boolean promoteNext(Long slotId) {
         if (slotId == null) {
             throw new IllegalArgumentException("时间段不为空");
@@ -171,7 +215,7 @@ public class WaitlistServiceImpl implements WaitlistService {
                 return false; // 没有等待用户
             }
             User user = userMapper.selectById(nextWaitlist.getUserId());
-            if (user == null || "DISABLED".equals(user.getStatus())) {
+            if (user == null || Status.DISABLED == user.getStatus()) {
                 waitlistMapper.markSkipped(nextWaitlist.getWaitlistId(), "EXPIRED", now);
                 continue;
             }
@@ -249,14 +293,14 @@ public class WaitlistServiceImpl implements WaitlistService {
     }
 
     /**
-     * 过期等待列表条目。单条批量 UPDATE 完成，同时显式清空 active_key，
-     * 避免过期记录继续占用 uk_waitlists_active_key 导致用户无法重新排队。
+     * 过期等待列表条目。按关联时段的开始时间（已开场或已过期）单条批量 UPDATE 完成，
+     * 同时显式清空 active_key，避免过期记录继续占用 uk_waitlists_active_key 导致用户无法重新排队。
      *
      * @return 过期的条目数量
      */
     public int expireWaitlists() {
         LocalDateTime now = LocalDateTime.now();
-        int expired = waitlistMapper.expireWaitingBefore(now.minusDays(7), now);
+        int expired = waitlistMapper.expireWaitingBefore(now.toLocalDate(), now.toLocalTime(), now);
         log.info("过期候补清理完成: {} 条", expired);
         return expired;
     }

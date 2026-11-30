@@ -37,11 +37,13 @@
     </update>
 
     <update id="expireWaitingBefore">
-        UPDATE waitlist
-        SET status     = 'EXPIRED',
-            active_key = NULL,
-            updated_at = #{now}
-        WHERE status = 'WAITING'
-          AND created_at &lt; #{deadline}
+        UPDATE waitlist w
+        JOIN resource_slot s ON w.slot_id = s.slot_id
+        SET w.status     = 'EXPIRED',
+            w.active_key = NULL,
+            w.updated_at = #{now}
+        WHERE w.status = 'WAITING'
+          AND (s.slot_date &lt; #{today}
+               OR (s.slot_date = #{today} AND s.start_time &lt;= #{nowTime}))
     </update>
 </mapper>

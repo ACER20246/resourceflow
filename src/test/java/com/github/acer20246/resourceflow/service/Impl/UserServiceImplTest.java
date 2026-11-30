@@ -3,6 +3,8 @@ package com.github.acer20246.resourceflow.service.Impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.Status;
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.UserDTO;
@@ -19,6 +21,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
@@ -37,10 +40,13 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 @ActiveProfiles({"dev","test"})
+
 class UserServiceImplTest {
 
     @Mock
     private UserMapper userMapper;
+
+    @Mock private StringRedisTemplate redis;
 
     @InjectMocks
     private UserServiceImpl userService;
@@ -60,22 +66,23 @@ class UserServiceImplTest {
         user.setUsername("zhangsan");
         user.setStudentNumber("2026001");
         user.setRole("USER");
-        user.setStatus("ENABLED");
+        user.setStatus(Status.ENABLED);
         return user;
     }
 
     @Test
-    @DisplayName("根据 ID 查询用户：存在时返回用户信息")
+    @DisplayName("根据 ID 查询用户：存在时返回脱敏后的 UserVO 且正确映射状态")
     void findByUserIdSuccess() {
         // arrange
         when(userMapper.selectById(10001L)).thenReturn(buildUser());
 
         // act
-        User user = userService.findByUserId(10001L);
+        UserVO user = userService.findByUserId(10001L);
 
         // assert
         assertThat(user.getUserId()).isEqualTo(10001L);
         assertThat(user.getUsername()).isEqualTo("zhangsan");
+        assertThat(user.getStatus()).isEqualTo("ENABLED");
     }
 
     @Test
@@ -91,31 +98,29 @@ class UserServiceImplTest {
     }
 
     @Test
-    @DisplayName("修改用户状态：参数为空或非法时抛出业务异常")
+    @DisplayName("修改用户状态：参数为空时抛出业务异常")
     void changeUserStatusWithInvalidParam() {
         // act & assert
         assertThatThrownBy(() -> userService.changeUserStatus(10001L, null))
-                .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> userService.changeUserStatus(10001L, 2))
                 .isInstanceOf(BusinessException.class);
         verify(userMapper, never()).updateById(any(User.class));
     }
 
     @Test
-    @DisplayName("修改用户状态：1 表示启用，0 表示禁用")
+    @DisplayName("修改用户状态：ENABLED 表示启用，DISABLED 表示禁用")
     void changeUserStatusSuccess() {
         // arrange
         when(userMapper.updateById(any(User.class))).thenReturn(1);
 
         // act
-        userService.changeUserStatus(10001L, 1);
-        userService.changeUserStatus(10001L, 0);
+        userService.changeUserStatus(10001L, Status.ENABLED);
+        userService.changeUserStatus(10001L, Status.DISABLED);
 
         // assert
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         verify(userMapper, times(2)).updateById(captor.capture());
-        assertThat(captor.getAllValues().get(0).getStatus()).isEqualTo("ENABLED");
-        assertThat(captor.getAllValues().get(1).getStatus()).isEqualTo("DISABLED");
+        assertThat(captor.getAllValues().get(0).getStatus()).isEqualTo(Status.ENABLED);
+        assertThat(captor.getAllValues().get(1).getStatus()).isEqualTo(Status.DISABLED);
         assertThat(captor.getValue().getUpdatedAt()).isNotNull();
     }
 
@@ -126,7 +131,7 @@ class UserServiceImplTest {
         when(userMapper.updateById(any(User.class))).thenReturn(0);
 
         // act & assert
-        assertThatThrownBy(() -> userService.changeUserStatus(999L, 1))
+        assertThatThrownBy(() -> userService.changeUserStatus(999L, Status.ENABLED))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("用户不存在");
     }
@@ -165,8 +170,6 @@ class UserServiceImplTest {
         UserPageQueryDTO queryDTO = UserPageQueryDTO.builder()
                 .username("zhang")
                 .studentNumber("2026001")
-                .pageNum(2)
-                .pageSize(5)
                 .build();
         doAnswer(invocation -> {
             Page<User> page = invocation.getArgument(0);
@@ -221,25 +224,23 @@ class UserServiceImplTest {
     }
 
     @Test
-    @DisplayName("修改用户角色：参数非法时抛出业务异常")
+    @DisplayName("修改用户角色：参数为空时抛出业务异常")
     void changeUserRoleWithInvalidParam() {
         // act & assert
         assertThatThrownBy(() -> userService.changeUserRole(10001L, null))
-                .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> userService.changeUserRole(10001L, 3))
                 .isInstanceOf(BusinessException.class);
         verify(userMapper, never()).updateById(any(User.class));
     }
 
     @Test
-    @DisplayName("修改用户角色：1 设置为 ADMIN，0 设置为 USER")
+    @DisplayName("修改用户角色：ADMIN 设置为管理员，USER 设置为普通用户")
     void changeUserRoleSuccess() {
         // arrange
         when(userMapper.updateById(any(User.class))).thenReturn(1);
 
         // act
-        userService.changeUserRole(10001L, 1);
-        userService.changeUserRole(10001L, 0);
+        userService.changeUserRole(10001L, UserRole.ADMIN);
+        userService.changeUserRole(10001L, UserRole.USER);
 
         // assert
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
@@ -249,24 +250,33 @@ class UserServiceImplTest {
     }
 
     @Test
-    @DisplayName("删除用户：用户不存在时抛出业务异常")
+    @DisplayName("删除用户（逻辑停用）：用户不存在时抛出业务异常")
     void deleteUserNotFound() {
         // arrange
-        when(userMapper.deleteById(999L)).thenReturn(0);
+        when(userMapper.updateById(any(User.class))).thenReturn(0);
 
         // act & assert
         assertThatThrownBy(() -> userService.deleteUser(999L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("用户不存在");
+        verify(userMapper, never()).bumpTokenVersion(999L);
+        verify(userMapper, never()).deleteById(999L);
     }
 
     @Test
-    @DisplayName("删除成功：返回 true")
+    @DisplayName("删除用户（逻辑停用）：成功时置为 DISABLED 并递增 tokenVersion")
     void deleteUserSuccess() {
         // arrange
-        when(userMapper.deleteById(10001L)).thenReturn(1);
+        when(userMapper.updateById(any(User.class))).thenReturn(1);
 
         // act & assert
         assertThat(userService.deleteUser(10001L)).isTrue();
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getUserId()).isEqualTo(10001L);
+        assertThat(captor.getValue().getStatus()).isEqualTo(Status.DISABLED);
+        assertThat(captor.getValue().getUpdatedAt()).isNotNull();
+        verify(userMapper).bumpTokenVersion(10001L);
+        verify(userMapper, never()).deleteById(10001L);
     }
 }

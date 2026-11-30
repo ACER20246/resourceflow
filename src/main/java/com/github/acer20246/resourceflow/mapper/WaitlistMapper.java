@@ -7,7 +7,9 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 @Mapper
 public interface WaitlistMapper extends BaseMapper<Waitlist> {
@@ -68,13 +70,16 @@ public interface WaitlistMapper extends BaseMapper<Waitlist> {
                      @Param("now") LocalDateTime now);
 
     /**
-     * 批量过期：清空 active_key，释放唯一键，避免过期记录永久占用用户的候补资格。
+     * 批量过期：按关联时段的开始时间到期后置为 EXPIRED，同时清空 active_key，
+     * 释放唯一键，避免过期记录永久占用用户的候补资格。
      *
-     * @param deadline 创建时间早于该值的 WAITING 记录会被置为 EXPIRED
-     * @param now      当前时间
+     * @param today   当前日期
+     * @param nowTime 当前时间
+     * @param now     当前时间（写入 updated_at）
      * @return 影响行数
      */
-    int expireWaitingBefore(@Param("deadline") LocalDateTime deadline,
+    int expireWaitingBefore(@Param("today") LocalDate today,
+                            @Param("nowTime") LocalTime nowTime,
                             @Param("now") LocalDateTime now);
 
 }

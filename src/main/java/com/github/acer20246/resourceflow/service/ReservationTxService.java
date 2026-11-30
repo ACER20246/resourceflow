@@ -3,9 +3,11 @@ package com.github.acer20246.resourceflow.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.entity.*;
+import com.github.acer20246.resourceflow.mapper.CategoryMapper;
 import com.github.acer20246.resourceflow.mapper.ReservationMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
@@ -34,13 +36,14 @@ public class ReservationTxService {
     private final ReservationMapper reservationMapper;
     private final ResourceSlotMapper resourceSlotMapper;
     private final ResourceMapper resourceMapper;
+    private final CategoryMapper categoryMapper;
     private final UserMapper userMapper;
 
     @Value("${resourceflow.reservation.initial-status:CONFIRMED}")
     private String initialStatus;
 
     /**
-     * 写库：user 行锁 → 幂等复查 → 时段校验 → 时间重叠 → 原子扣减 → 落库。
+     * 写库：时段行锁 → 用户行锁 → 幂等复查 → 时段校验 → 时间重叠 → 原子扣减 → 落库。
      * 这些都是"必须在同一个事务里"的操作，一个都不能挪到外层。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -50,20 +53,21 @@ public class ReservationTxService {
         if (!target.isOccupying()) {
             throw new BusinessException("预约初始状态配置非法: " + initialStatus);
         }
+        // 1. 先锁时段行 S：所有预约创建入口统一按 S -> U 的顺序加锁，避免与递补路径形成反向锁序
+        ResourceSlot slot = resourceSlotMapper.selectByIdForUpdate(dto.getSlotId());
 
-        // 1. 锁定用户行：同一用户的并发预约在此串行化，否则时间重叠校验会被并发绕过
+        // 2. 再锁用户行 U：同一用户的并发预约在此串行化，否则时间重叠校验会被并发绕过
         if (userMapper.lockById(userId) == null) {
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        // 2. 幂等：同一 requestId 直接返回已有预约
+        // 3. 幂等：同一 requestId 直接返回已有预约（必须在 U 锁之后的第一个普通读）
         Reservation duplicated = findByRequestId(userId, dto.getRequestId());
         if (duplicated != null) {
             log.info("幂等命中，requestId={}, reservationId={}", dto.getRequestId(), duplicated.getReservationId());
-            return toVO(duplicated);
+            return toVOForRequest(duplicated, dto.getResourceId(), dto.getSlotId());
         }
-
-        // 3. 时间段校验：以库中数据为准，不信任请求中的日期时间
-        ResourceSlot slot = loadBookableSlot(dto.getResourceId(), dto.getSlotId());
+        // 3.1 时段校验：以库中已锁定的数据为准，不信任请求中的日期时间
+        validateBookableSlot(slot, dto.getResourceId());
 
         // 4. 时间重叠校验：同一用户同一天内，活跃预约的时间区间不能相交
         SlotConflictVO conflict = reservationMapper.selectUserOverlaps(
@@ -110,12 +114,17 @@ public class ReservationTxService {
      */
     public ResourceSlot loadBookableSlot(Long resourceId, Long slotId) {
         ResourceSlot slot = resourceSlotMapper.selectById(slotId);
+        validateBookableSlot(slot, resourceId);
+        return slot;
+    }
+    public void validateBookableSlot(ResourceSlot slot, Long resourceId) {
         if (slot == null) {
             throw new BusinessException("时间段不存在");
         }
         if (!Objects.equals(slot.getResourceId(), resourceId)) {
             throw new BusinessException("时间段与研修室不匹配");
         }
+        requireEnabledResource(slot.getResourceId());
         if (!Objects.equals(slot.getStatus(), "AVAILABLE") && !Objects.equals(slot.getStatus(), "FULL")) {
             throw new BusinessException("该时间段不可预约");
         }
@@ -125,7 +134,40 @@ public class ReservationTxService {
         if (!slot.getSlotDate().atTime(slot.getStartTime()).isAfter(LocalDateTime.now())) {
             throw new BusinessException("不能预约已开始的时间段");
         }
-        return slot;
+    }
+
+    /**
+     * 候补只允许用于已启用研修室中尚未开始且确实已满的时段。
+     * 调用方应已持有对应时段行锁，避免校验与排队之间库存发生变化。
+     */
+    public void validateWaitlistSlot(ResourceSlot slot) {
+        if (slot == null) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        validateBookableSlot(slot, slot.getResourceId());
+        if (!Objects.equals(slot.getStatus(), "FULL")
+                || slot.getBookingCapacity() == null
+                || slot.getReservedCount() == null
+                || slot.getReservedCount() < slot.getBookingCapacity()) {
+            throw new BusinessException("该时段尚未约满，无需加入候补");
+        }
+    }
+
+    private void requireEnabledResource(Long resourceId) {
+        Resource resource = resourceMapper.selectById(resourceId);
+        if (resource == null) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        if (!Objects.equals(resource.getStatus(), Status.ENABLED.name())) {
+            throw new BusinessException("研修室已停用，不能预约或加入候补");
+        }
+        Category category = categoryMapper.selectById(resource.getCategoryId());
+        if (category == null) {
+            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
+        }
+        if (!Objects.equals(category.getStatus(), Status.ENABLED.name())) {
+            throw new BusinessException("所属分类已停用，不能预约或加入候补", ErrorCode.BAD_REQUEST);
+        }
     }
 
     /**
@@ -136,6 +178,20 @@ public class ReservationTxService {
     public String describeConflict(SlotConflictVO conflict) {
         String resourceName = conflict.getResourceName() == null ? "已有预约" : conflict.getResourceName();
         return "%s %s-%s".formatted(resourceName, conflict.getStartTime(), conflict.getEndTime());
+    }
+
+    /**
+     * 幂等命中时校验请求指纹，防止同一 requestId 被误用于其他资源或时段。
+     */
+    public ReservationVO toVOForRequest(Reservation reservation, Long resourceId, Long slotId) {
+        if (!Objects.equals(reservation.getSlotId(), slotId)) {
+            throw new BusinessException(ErrorCode.RESERVATION_REQUEST_CONFLICT);
+        }
+        ReservationVO vo = toVO(reservation);
+        if (!Objects.equals(vo.getResourceId(), resourceId)) {
+            throw new BusinessException(ErrorCode.RESERVATION_REQUEST_CONFLICT);
+        }
+        return vo;
     }
 
     /**
@@ -150,8 +206,7 @@ public class ReservationTxService {
         Resource resource = (slot == null || slot.getResourceId() == null)
                 ? null
                 : resourceMapper.selectById(slot.getResourceId());
-        LocalDateTime start = slot == null ? null : slot.getSlotDate().atTime(slot.getStartTime());
-        return ReservationVO.builder()
+        ReservationVO vo = ReservationVO.builder()
                 .reservationId(reservation.getReservationId())
                 .userId(reservation.getUserId())
                 .resourceId(slot == null ? null : slot.getResourceId())
@@ -165,26 +220,30 @@ public class ReservationTxService {
                 .createdAt(reservation.getCreatedAt())
                 .cancelledAt(reservation.getCancelledAt())
                 .completedAt(reservation.getCompletedAt())
+                .expiredAt(reservation.getExpiredAt())
                 .checkedInAt(reservation.getCheckedInAt())
-                .canCheckIn(canCheckIn(reservation,start))
-                .checkinDeadline(start == null ? null : start.plusMinutes(checkInGraceMinutes))
                 .build();
+        fillCheckInFields(vo, LocalDateTime.now());
+        return vo;
     }
+
     /**
-     * 检查预约是否可以签到
-     * @param reservation 预约实体
-     * @param start 预约开始时间
-     * @return true 如果可以签到，false 否则
+     * 统一计算并填充签到截止时间与当前是否可签到，避免在 SQL 中耦合配置项与业务规则。
      */
-    public boolean canCheckIn(Reservation reservation, LocalDateTime start) {
-        if (start == null || reservation.getCheckedInAt() != null) {
-            return false;
+    public void fillCheckInFields(ReservationVO vo, LocalDateTime now) {
+        if (vo.getSlotDate() == null || vo.getStartTime() == null) {
+            vo.setCheckinDeadline(null);
+            vo.setCanCheckIn(false);
+            return;
         }
-        if (!ReservationStatus.CONFIRMED.name().equals(reservation.getStatus())) {
-            return false;
-        }
-        LocalDateTime now = LocalDateTime.now();
-        return !now.isBefore(start) && !now.isAfter(start.plusMinutes(checkInGraceMinutes));
+        LocalDateTime start = vo.getSlotDate().atTime(vo.getStartTime());
+        LocalDateTime deadline = start.plusMinutes(checkInGraceMinutes);
+        vo.setCheckinDeadline(deadline);
+        boolean canCheckIn = ReservationStatus.CONFIRMED.name().equals(vo.getStatus())
+                && vo.getCheckedInAt() == null
+                && !now.isBefore(start)
+                && !now.isAfter(deadline);
+        vo.setCanCheckIn(canCheckIn);
     }
 
     /**
@@ -209,18 +268,15 @@ public class ReservationTxService {
     public Reservation createFromWaitlist(Waitlist waitlist) {
         Long userId = waitlist.getUserId();
         Long slotId = waitlist.getSlotId();
-        ResourceSlot slot = resourceSlotMapper.selectById(slotId);
-        if (slot == null
-                || slot.getSlotDate() == null
-                || slot.getStartTime() == null
-                || slot.getEndTime() == null
-                || !slot.getSlotDate().atTime(slot.getStartTime()).isAfter(LocalDateTime.now())) {
-            throw new BusinessException("候补时间段已失效");
+        ResourceSlot slot = resourceSlotMapper.selectByIdForUpdate(slotId);
+        User user = userMapper.lockById(userId);
+        if (user == null) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        if (userMapper.selectById(userId) == null) {
-            throw new BusinessException("用户不存在");
+        if (Status.DISABLED == user.getStatus()) {
+            throw new BusinessException(ErrorCode.AUTH_USER_DISABLED);
         }
-
+        validateBookableSlot(slot, slot == null ? null : slot.getResourceId());
         SlotConflictVO conflict = reservationMapper.selectUserOverlaps(
                 userId,
                 slot.getSlotDate(),

@@ -122,7 +122,7 @@ class ResourceServiceImplTest {
         }).when(resourceMapper).selectPage(any(), any());
 
         // act
-        resourceService.listResources(new ResourcePageQueryDTO(null, null, null, null, null));
+        resourceService.listResources(new ResourcePageQueryDTO(null, null, null));
 
         // assert
         @SuppressWarnings({"unchecked", "rawtypes"})
@@ -238,7 +238,7 @@ class ResourceServiceImplTest {
     }
 
     @Test
-    @DisplayName("删除资源：资源不存在时抛出业务异常")
+    @DisplayName("删除资源（逻辑停用）：资源不存在时抛出业务异常")
     void deleteResourceNotFound() {
         // arrange
         when(resourceMapper.selectById(999L)).thenReturn(null);
@@ -247,11 +247,12 @@ class ResourceServiceImplTest {
         assertThatThrownBy(() -> resourceService.deleteResource(999L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("资源不存在");
+        verify(resourceMapper, never()).updateById(any(Resource.class));
         verify(resourceMapper, never()).deleteById(any(Long.class));
     }
 
     @Test
-    @DisplayName("删除资源：成功时调用删除")
+    @DisplayName("删除资源（逻辑停用）：成功时将状态置为 DISABLED")
     void deleteResourceSuccess() {
         // arrange
         when(resourceMapper.selectById(1001L)).thenReturn(buildResource());
@@ -260,7 +261,12 @@ class ResourceServiceImplTest {
         resourceService.deleteResource(1001L);
 
         // assert
-        verify(resourceMapper).deleteById(1001L);
+        ArgumentCaptor<Resource> captor = ArgumentCaptor.forClass(Resource.class);
+        verify(resourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getResourceId()).isEqualTo(1001L);
+        assertThat(captor.getValue().getStatus()).isEqualTo("DISABLED");
+        assertThat(captor.getValue().getUpdatedAt()).isNotNull();
+        verify(resourceMapper, never()).deleteById(any(Long.class));
     }
 
     @Test

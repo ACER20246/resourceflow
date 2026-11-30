@@ -1,6 +1,7 @@
 package com.github.acer20246.resourceflow.common.exception;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.result.Result;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.lang.reflect.Method;
 
@@ -119,6 +121,20 @@ class GlobalExceptionHandlerTest {
         assertThat(result.code()).isEqualTo(ErrorCode.BAD_REQUEST.getCode());
         assertThat(result.message()).isEqualTo("请求参数异常");
         assertThat(result.data()).isNull();
+    }
+
+    @Test
+    @DisplayName("枚举参数不合法时映射为 400 并提示允许值")
+    void handleEnumTypeMismatchException() {
+        MethodArgumentTypeMismatchException ex = new MethodArgumentTypeMismatchException(
+                "1", Status.class, "status", buildMethodParameter(), new IllegalArgumentException("bad enum"));
+
+        ResponseEntity<Result<Void>> responseEntity = handler.handleMethodArgumentTypeMismatchException(ex);
+        Result<Void> result = responseEntity.getBody();
+
+        assertThat(responseEntity.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(result.code()).isEqualTo(ErrorCode.BAD_REQUEST.getCode());
+        assertThat(result.message()).contains("status").contains("ENABLED").contains("DISABLED");
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.dto;
 
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -17,9 +18,9 @@ import java.time.LocalDate;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class ReservationPageQueryDTO {
+public class ReservationPageQueryDTO extends PageQuery{
     @Schema(description = "预约状态，不传则查询全部")
-    private String status;
+    private ReservationStatus status;
 
     @Schema(description = "创建时间起（含），格式 yyyy-MM-dd")
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
@@ -29,6 +30,6 @@ public class ReservationPageQueryDTO {
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate endDate;
 
-    private Integer page;
-    private Integer pageSize;
+    @Schema(description = "研修室名称，模糊匹配，不传则查询全部")
+    private String resourceName;
 }

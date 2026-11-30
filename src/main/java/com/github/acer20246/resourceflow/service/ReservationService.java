@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.service;
 
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.dto.ReservationPageQueryDTO;
@@ -46,7 +47,7 @@ public interface ReservationService {
      * @param operatorId    操作人 ID
      * @param admin         是否为管理员
      */
-    ReservationVO changeStatus(Long reservationId, String targetStatus, Long operatorId, boolean admin);
+    ReservationVO changeStatus(Long reservationId, ReservationStatus targetStatus, Long operatorId, boolean admin);
 
     /**
      * 将已结束的 CONFIRMED 预约批量置为 COMPLETED。
