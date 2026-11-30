@@ -3,4 +3,4 @@ target/
 *.iml
 .workbuddy
 jmeter.log
-src/test/**
+src/test/jmeter/**
