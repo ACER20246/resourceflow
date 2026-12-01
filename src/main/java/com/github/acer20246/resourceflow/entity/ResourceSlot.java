@@ -3,6 +3,7 @@ package com.github.acer20246.resourceflow.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -34,7 +35,7 @@ public class ResourceSlot {
     private Integer reservedCount;
     //当前已确定预约数量
     private Integer version;
-    private String status;
+    private ResourceSlotStatus status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

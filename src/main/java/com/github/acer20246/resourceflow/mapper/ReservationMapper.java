@@ -1,8 +1,9 @@
 package com.github.acer20246.resourceflow.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.github.acer20246.resourceflow.dto.ReservationPageQueryDTO;
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.entity.Reservation;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
 import com.github.acer20246.resourceflow.vo.SlotConflictVO;
@@ -82,10 +83,18 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
     int expireUncheckedIn(@Param("reservationId") Long reservationId, @Param("now") LocalDateTime now, @Param("graceMinutes") long graceMinutes);
 
 
-    void getReservation(
+    /**
+     * 分页查询预约列表。
+     *
+     * <p>{@code userId} 与 {@code studentNumber} 都为空时表示管理端查询全部；
+     * 用户端固定传入当前用户 ID。</p>
+     */
+    IPage<ReservationVO> getReservation(
             Page<ReservationVO> page,
             @Param("userId") Long userId,
-            @Param("query") ReservationPageQueryDTO query,
-            @Param("from") LocalDate from,
-            @Param("to") LocalDate to);
+            @Param("status") ReservationStatus status,
+            @Param("resourceName") String resourceName,
+            @Param("studentNumber") String studentNumber,
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to);
 }

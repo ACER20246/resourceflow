@@ -65,7 +65,7 @@ class UserServiceImplTest {
         user.setUserId(10001L);
         user.setUsername("zhangsan");
         user.setStudentNumber("2026001");
-        user.setRole("USER");
+        user.setRole(UserRole.USER);
         user.setStatus(Status.ENABLED);
         return user;
     }

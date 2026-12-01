@@ -46,6 +46,23 @@ resourceflow:
       enabled: true
       slot-ttl-seconds: 300
       idempotent-ttl-seconds: 86400
+  slot:
+    advance-days: 1
+    default-capacity: 1
+    templates:
+          - start: "08:30:00"
+            end: "10:00:00"
+          - start: "10:30:00"
+            end: "12:00:00"
+          - start: "13:30:00"
+            end: "15:00:00"
+          - start: "15:30:00"
+            end: "17:00:00"
+          - start: "18:30:00"
+            end: "20:00:00"
+          - start: "20:30:00"
+            end: "22:00:00"
+
 
 
 

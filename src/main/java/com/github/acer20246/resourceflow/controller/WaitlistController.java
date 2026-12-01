@@ -33,7 +33,7 @@ public class WaitlistController {
 
     @GetMapping("/me")
     @Operation(summary = "获取我的等待列表")
-    public PageResult<WaitlistVO> getMyWaitlists(WaitlistPageQueryDTO query) {
+    public PageResult<WaitListDetailVO> getMyWaitlists(WaitlistPageQueryDTO query) {
         log.info("获取我的等待列表, query: {}", query);
         return waitlistService.getMyWaitlists(query, SecurityUtils.currentUserId());
     }

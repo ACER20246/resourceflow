@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -20,7 +21,7 @@ public class Reservation {
     private String requestId;
     private String activeKey;
     private String remark;
-    private String status;
+    private ReservationStatus status;
     private LocalDateTime createdAt;
     private LocalDateTime cancelledAt;
     private LocalDateTime completedAt;

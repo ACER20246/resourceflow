@@ -51,5 +51,16 @@ public interface ResourceSlotService {
      */
     ResourceSlotVO changeStatus(Long slotId, Status status);
 
+    /**
+     * 批量收敛已结束的时段为 EXPIRED（不改动 reserved_count，也不覆盖管理员手动 DISABLED 的时段）。
+     * @return 影响行数
+     */
     int expireResourceSlots();
+
+
+    /**
+     * 为研修室生成新的时间段。
+     * @return 生成的时间段数量
+     */
+    int generateResourceSlots();
 }

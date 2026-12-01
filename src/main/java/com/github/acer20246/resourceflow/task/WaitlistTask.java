@@ -13,12 +13,8 @@ public class WaitlistTask {
     private final WaitlistService waitlistService;
 
     @Scheduled(fixedDelay = 1000 * 60 * 10) // 10分钟执行一次
-    public void expiredSlots() {
-        int total = 0;
-        int handled;
-        while ((handled = waitlistService.expireWaitlists()) > 0) {
-            total += handled;
-        }
+    public void expiredWaitlists() {
+        int total = waitlistService.expireWaitlists();
         log.info("处理了 {} 个过期等待列表项", total);
     }
 }

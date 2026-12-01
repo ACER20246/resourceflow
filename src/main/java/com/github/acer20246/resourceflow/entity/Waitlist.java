@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.github.acer20246.resourceflow.common.enums.WaitlistStatus;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -31,7 +32,7 @@ public class Waitlist {
     private Integer queueNo;
     // 该时间段内的候补序号，从 1 开始
 
-    private String status;
+    private WaitlistStatus status;
     //描述候补情况
     private LocalDateTime createdAt;
     //加入候补时间

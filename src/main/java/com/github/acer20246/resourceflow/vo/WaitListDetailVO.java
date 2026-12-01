@@ -5,7 +5,9 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 @Data
 @NoArgsConstructor
@@ -14,10 +16,15 @@ import java.time.LocalDateTime;
 public class WaitListDetailVO {
     private Long waitlistId;
     private Long userId;
+    private String studentNumber;
+    private String username;
     private Long slotId;
+    private LocalDate slotDate;
+    private LocalTime startTime;
+    private LocalTime endTime;
+    private String resourceName;
     // 候补时间段
     private String requestId;
-    // 活跃键
     private Long resourceId;
     // 资源ID
     private Integer queueNo;
@@ -28,7 +35,6 @@ public class WaitListDetailVO {
     //加入候补时间
     private LocalDateTime promotedAt;
     // 候补被提升时间
-    private LocalDateTime updatedAt;
-    // 更新时间
     private LocalDateTime cancelledAt;
+    // 候补被取消时间
 }

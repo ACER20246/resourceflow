@@ -91,7 +91,7 @@ public class ReservationTxService {
         reservation.setSlotId(slot.getSlotId());
         reservation.setRequestId(dto.getRequestId());
         reservation.setRemark(dto.getRemark());
-        reservation.setStatus(target.name());
+        reservation.setStatus(target);
         reservation.setActiveKey(userId + ":" + slot.getSlotId());
         reservation.setCreatedAt(now);
         reservation.setUpdatedAt(now);
@@ -215,7 +215,7 @@ public class ReservationTxService {
                 .slotDate(slot == null ? null : slot.getSlotDate())
                 .startTime(slot == null ? null : slot.getStartTime())
                 .endTime(slot == null ? null : slot.getEndTime())
-                .status(reservation.getStatus())
+                .status(String.valueOf(reservation.getStatus()))
                 .remark(reservation.getRemark())
                 .createdAt(reservation.getCreatedAt())
                 .cancelledAt(reservation.getCancelledAt())
@@ -298,7 +298,7 @@ public class ReservationTxService {
         reservation.setSourceWaitlistId(waitlist.getWaitlistId());
         reservation.setRequestId("WAITLIST:" + waitlist.getWaitlistId());
         reservation.setActiveKey(userId + ":" + slot.getSlotId());
-        reservation.setStatus(ReservationStatus.CONFIRMED.name());
+        reservation.setStatus(ReservationStatus.CONFIRMED);
         reservation.setCreatedAt(now);
         reservation.setUpdatedAt(now);
         try {

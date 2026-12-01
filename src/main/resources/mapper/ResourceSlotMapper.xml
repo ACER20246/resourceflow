@@ -58,7 +58,7 @@
           AND version = #{version}
     </update>
 
-    <!-- 批量收敛已结束的时段为 EXPIRED（不改动 reserved_count，也不覆盖管理员手动 DISABLED 的时段） -->
+    <!-- 批量收敛已结束的时段改为 EXPIRED（不改动 reserved_count，也不覆盖管理员手动 DISABLED 的时段） -->
     <update id="expireResourceSlots">
         UPDATE resource_slot
         SET status     = 'EXPIRED',
@@ -69,5 +69,13 @@
         ORDER BY slot_id
         LIMIT #{limit}
     </update>
+
+    <insert id="batchInsert">
+        INSERT IGNORE INTO  resource_slot (resource_id, slot_date, start_time, end_time, booking_capacity, reserved_count, status, created_at, updated_at)
+        VALUES
+        <foreach collection="slots" item="slot" separator=",">
+            (#{slot.resourceId}, #{slot.slotDate}, #{slot.startTime}, #{slot.endTime}, #{slot.bookingCapacity}, 0, 'AVAILABLE', CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
+        </foreach>
+    </insert>
 
 </mapper>

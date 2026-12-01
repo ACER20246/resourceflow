@@ -3,6 +3,7 @@ package com.github.acer20246.resourceflow.service.Impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.ResourceDTO;
@@ -68,7 +69,7 @@ class ResourceServiceImplTest {
         resource.setLocation("1 楼 A101");
         resource.setCapacity(12);
         resource.setDescription("配备投影仪");
-        resource.setStatus("ENABLED");
+        resource.setStatus(Status.ENABLED);
         return resource;
     }
 
@@ -76,7 +77,7 @@ class ResourceServiceImplTest {
         Category category = new Category();
         category.setCategoryId(1L);
         category.setName("研修室");
-        category.setStatus("ENABLED");
+        category.setStatus(Status.ENABLED);
         return category;
     }
 

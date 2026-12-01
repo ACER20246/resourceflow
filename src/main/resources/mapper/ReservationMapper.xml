@@ -90,19 +90,24 @@
     </select>
 
     <select id="getReservation" resultType="com.github.acer20246.resourceflow.vo.ReservationVO">
-        SELECT r.*, s.resource_id, s.slot_date, s.start_time, s.end_time, res.name AS resource_name
+        SELECT r.*, s.resource_id, s.slot_date, s.start_time, s.end_time, res.name AS resource_name,
+               u.student_number AS student_number, u.username AS username
         FROM reservation r
         JOIN resource_slot s ON r.slot_id = s.slot_id
         JOIN resource res ON s.resource_id = res.resource_id
+        LEFT JOIN `user` u ON u.user_id = r.user_id
         <where>
             <if test="userId != null">
                 AND r.user_id = #{userId}
             </if>
-            <if test="query.status != null">
-                AND r.status = #{query.status}
+            <if test="studentNumber != null and studentNumber != ''">
+                AND u.student_number = #{studentNumber}
             </if>
-            <if test="query.resourceName != null and query.resourceName.trim() != ''">
-                AND res.name LIKE CONCAT('%', #{query.resourceName}, '%')
+            <if test="status != null">
+                AND r.status = #{status}
+            </if>
+            <if test="resourceName != null and resourceName != ''">
+                AND res.name LIKE CONCAT('%', #{resourceName}, '%') ESCAPE '!'
             </if>
             <if test="from != null">
                 AND r.created_at &gt;= #{from}
@@ -111,7 +116,7 @@
                 AND r.created_at &lt; #{to}
             </if>
         </where>
-        ORDER BY r.created_at DESC
+        ORDER BY r.created_at DESC, r.reservation_id DESC
     </select>
 
 

@@ -1,12 +1,14 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.common.result.PageResult;
+import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.dto.ReservationPageQueryDTO;
 import com.github.acer20246.resourceflow.entity.Reservation;
@@ -50,6 +52,8 @@ public class ReservationServiceImpl implements ReservationService {
 
     /** 定时任务单批处理上限，避免长事务。 */
     private static final int TASK_BATCH_SIZE = 200;
+    /** 分页查询每页最大条数限制，防止大页码导致 OOM 或慢查询。 */
+    private static final long MAX_PAGE_SIZE = 100;
     @Value("${resourceflow.reservation.check-in-grace-minutes:15}")
     private long checkInGraceMinutes;
 
@@ -139,17 +143,81 @@ public class ReservationServiceImpl implements ReservationService {
 
     @Override
     public PageResult<ReservationVO> getMyReservations(Long userId, ReservationPageQueryDTO queryDTO) {
-        long pageNum = queryDTO.getPage() == null || queryDTO.getPage() < 1 ? 1 : queryDTO.getPage();
-        long pageSize = queryDTO.getPageSize() == null || queryDTO.getPageSize() < 1 ? 10 : queryDTO.getPageSize();
+        if (userId == null) {
+            throw new BusinessException("用户ID不能为空", ErrorCode.BAD_REQUEST);
+        }
+        ReservationPageQueryDTO safeQuery = queryDTO != null ? queryDTO : new ReservationPageQueryDTO();
+        long pageNum = safeQuery.getPage() == null || safeQuery.getPage() < 1 ? 1 : safeQuery.getPage();
+        long rawPageSize = safeQuery.getPageSize() == null || safeQuery.getPageSize() < 1 ? 10 : safeQuery.getPageSize();
+        long pageSize = Math.min(rawPageSize, MAX_PAGE_SIZE);
         Page<ReservationVO> page = new Page<>(pageNum, pageSize);
 
-        LocalDate from = queryDTO.getStartDate() == null ? null : queryDTO.getStartDate();
-        LocalDate to = queryDTO.getEndDate() == null ? null : queryDTO.getEndDate().plusDays(1);
-        reservationMapper.getReservation(page, userId, queryDTO, from, to);
+        LocalDate startDate = safeQuery.getStartDate();
+        LocalDate endDate = safeQuery.getEndDate();
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new BusinessException("开始日期不能晚于结束日期", ErrorCode.BAD_REQUEST);
+        }
+        LocalDateTime from = startDate == null ? null : startDate.atStartOfDay();
+        LocalDateTime to = endDate == null ? null : endDate.plusDays(1).atStartOfDay();
+        String resourceName = escapeLikeKeyword(safeQuery.getResourceName());
+
+        IPage<ReservationVO> resultPage = reservationMapper.getReservation(
+                page, userId, safeQuery.getStatus(), resourceName, null, from, to);
+        List<ReservationVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
         LocalDateTime now = LocalDateTime.now();
-        List<ReservationVO> records = page.getRecords();
         records.forEach(vo -> reservationTxService.fillCheckInFields(vo, now));
-        return new PageResult<>(records, page.getCurrent(), page.getSize(), page.getTotal());
+        return new PageResult<>(records, resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal());
+    }
+
+    @Override
+    public PageResult<ReservationVO> getReservationsForAdmin(ReservationAdminQueryDTO queryDTO) {
+        ReservationAdminQueryDTO safeQuery = queryDTO != null ? queryDTO : new ReservationAdminQueryDTO();
+        long pageNum = safeQuery.getPage() == null || safeQuery.getPage() < 1 ? 1 : safeQuery.getPage();
+        long rawPageSize = safeQuery.getPageSize() == null || safeQuery.getPageSize() < 1 ? 10 : safeQuery.getPageSize();
+        long pageSize = Math.min(rawPageSize, MAX_PAGE_SIZE);
+        Page<ReservationVO> page = new Page<>(pageNum, pageSize);
+
+        LocalDate startDate = safeQuery.getStartDate();
+        LocalDate endDate = safeQuery.getEndDate();
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw new BusinessException("开始日期不能晚于结束日期", ErrorCode.BAD_REQUEST);
+        }
+        LocalDateTime from = startDate == null ? null : startDate.atStartOfDay();
+        LocalDateTime to = endDate == null ? null : endDate.plusDays(1).atStartOfDay();
+        String studentNumber = trimToNull(safeQuery.getStudentNumber());
+
+        IPage<ReservationVO> resultPage = reservationMapper.getReservation(
+                page, null, safeQuery.getStatus(), null, studentNumber, from, to);
+        List<ReservationVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
+        LocalDateTime now = LocalDateTime.now();
+        records.forEach(vo -> reservationTxService.fillCheckInFields(vo, now));
+        return new PageResult<>(records, resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal());
+    }
+
+    /**
+     *
+     * @param keyword
+     * @return
+     */
+    private static String escapeLikeKeyword(String keyword) {
+        if (keyword == null) {
+            return null;
+        }
+        String trimmed = keyword.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        return trimmed.replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override
@@ -169,7 +237,7 @@ public class ReservationServiceImpl implements ReservationService {
         }
         Reservation reservation = requireReservation(reservationId);
         checkOwnership(reservation, operatorId, admin);
-        ReservationStatus current = ReservationStatus.of(reservation.getStatus());
+        ReservationStatus current = reservation.getStatus();
         if (!current.canTransitTo(targetStatus)) {
             throw new BusinessException(
                     "预约状态不允许从 %s 流转到 %s".formatted(current.name(), targetStatus.name()),
@@ -249,7 +317,7 @@ public class ReservationServiceImpl implements ReservationService {
      * 取消预约前置校验与状态流转：仅允许未签到且未开始的 CONFIRMED 预约取消。
      */
      public void doCancel(Reservation reservation) {
-        ReservationStatus current = ReservationStatus.of(reservation.getStatus());
+        ReservationStatus current = reservation.getStatus();
         if (!current.canTransitTo(ReservationStatus.CANCELLED)) {
             throw new BusinessException(
                     "预约状态不允许从 %s 流转到 %s".formatted(current.name(), ReservationStatus.CANCELLED.name()),
@@ -299,7 +367,7 @@ public class ReservationServiceImpl implements ReservationService {
      * 校验当前状态并执行流转，成功后按目标状态决定是否回补名额。
      */
     public void applyTransition(Reservation reservation, ReservationStatus target) {
-        ReservationStatus current = ReservationStatus.of(reservation.getStatus());
+        ReservationStatus current = reservation.getStatus();
         if (!current.canTransitTo(target)) {
             throw new BusinessException(
                     "预约状态不允许从 %s 流转到 %s".formatted(current.name(), target.name()),
@@ -316,7 +384,7 @@ public class ReservationServiceImpl implements ReservationService {
     public boolean transit(Reservation reservation, ReservationStatus target) {
         int rows = reservationMapper.transit(
                 reservation.getReservationId(),
-                reservation.getStatus(),
+                String.valueOf(reservation.getStatus()),
                 target.name(),
                 LocalDateTime.now());
         if (rows == 0) {

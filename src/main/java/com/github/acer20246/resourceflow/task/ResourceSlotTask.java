@@ -24,4 +24,9 @@ public class ResourceSlotTask {
         }
         log.info("处理了 {} 个过期时段", total);
     }
+    @Scheduled(cron = "0 0 12 * * ?") // 每天中午执行一次
+    public void generateResourceSlots() {
+        int total = resourceSlotService.generateResourceSlots();
+        log.info("生成了 {} 个资源时段", total);
+    }
 }

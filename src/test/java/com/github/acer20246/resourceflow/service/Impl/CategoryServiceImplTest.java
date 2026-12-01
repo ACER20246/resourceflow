@@ -61,7 +61,7 @@ class CategoryServiceImplTest {
         category.setCategoryId(1L);
         category.setName("研修室");
         category.setDescription("会议与学习空间");
-        category.setStatus("ENABLED");
+        category.setStatus(Status.ENABLED);
         return category;
     }
 

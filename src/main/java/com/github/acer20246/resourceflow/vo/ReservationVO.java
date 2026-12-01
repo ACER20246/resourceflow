@@ -24,13 +24,15 @@ import java.time.LocalTime;
 public class ReservationVO {
     private Long reservationId;
     private Long userId;
+    private String studentNumber;
+    private String username;
     private Long resourceId;//研修室 ID
     private String resourceName;
     private Long slotId;
     private LocalDate slotDate;
     private LocalTime startTime;
     private LocalTime endTime;
-    @Schema(description = "预约状态：PENDING/CONFIRMED/CANCELLED/COMPLETED/EXPIRED/NO_SHOW")
+    @Schema(description = "预约状态")
     private String status;
     private String remark;
     private String cancelReason;

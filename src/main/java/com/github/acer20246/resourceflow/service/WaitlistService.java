@@ -1,19 +1,25 @@
 package com.github.acer20246.resourceflow.service;
 
 import com.github.acer20246.resourceflow.common.result.PageResult;
+import com.github.acer20246.resourceflow.dto.WaitlistAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.WaitlistDTO;
 import com.github.acer20246.resourceflow.dto.WaitlistPageQueryDTO;
 import com.github.acer20246.resourceflow.vo.WaitListDetailVO;
 import com.github.acer20246.resourceflow.vo.WaitlistVO;
 
 public interface WaitlistService {
-    WaitlistVO joinWaitlist(WaitlistDTO item, Long aLong);
+    WaitlistVO joinWaitlist(WaitlistDTO item, Long userId);
 
-    PageResult<WaitlistVO> getMyWaitlists(WaitlistPageQueryDTO query, Long aLong);
+    PageResult<WaitListDetailVO> getMyWaitlists(WaitlistPageQueryDTO query, Long userId);
 
-    WaitListDetailVO getWaitlistDetails(Long waitlistId, Long aLong);
+    /**
+     * 管理员分页查询全部候补，可按状态、学号和创建时间区间过滤。
+     */
+    PageResult<WaitListDetailVO> getWaitlistsForAdmin(WaitlistAdminQueryDTO query);
 
-    void cancelWaitlist(Long waitlistId, Long aLong);
+    WaitListDetailVO getWaitlistDetails(Long waitlistId, Long userId);
+
+    void cancelWaitlist(Long waitlistId, Long userId);
 
     Boolean promoteNext(Long slotId);
 

@@ -1,7 +1,11 @@
 package com.github.acer20246.resourceflow.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.WaitlistStatus;
 import com.github.acer20246.resourceflow.entity.Waitlist;
+import com.github.acer20246.resourceflow.vo.WaitListDetailVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -82,4 +86,18 @@ public interface WaitlistMapper extends BaseMapper<Waitlist> {
                             @Param("nowTime") LocalTime nowTime,
                             @Param("now") LocalDateTime now);
 
+    /**
+     * 分页查询候补列表。
+     *
+     * <p>{@code userId} 与 {@code studentNumber} 都为空时表示管理端查询全部；
+     * 用户端固定传入当前用户 ID。</p>
+     */
+    IPage<WaitListDetailVO> getWaitList(
+            Page<WaitListDetailVO> page,
+            @Param("userId") Long userId,
+            @Param("status") WaitlistStatus status,
+            @Param("resourceName") String resourceName,
+            @Param("studentNumber") String studentNumber,
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to);
 }

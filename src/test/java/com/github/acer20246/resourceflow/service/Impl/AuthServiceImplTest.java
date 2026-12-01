@@ -1,6 +1,7 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
 import com.github.acer20246.resourceflow.common.enums.Status;
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.utils.JwtUtils;
 import com.github.acer20246.resourceflow.dto.AuthLoginDTO;
@@ -50,7 +51,7 @@ class AuthServiceImplTest {
         user.setUsername("zhangsan");
         user.setPassword("hashed-password");
         user.setPhone("13800138000");
-        user.setRole("USER");
+        user.setRole(UserRole.USER);
         user.setStatus(Status.ENABLED);
         return user;
     }

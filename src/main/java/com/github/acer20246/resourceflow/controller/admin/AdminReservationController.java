@@ -1,7 +1,9 @@
 package com.github.acer20246.resourceflow.controller.admin;
 
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.common.utils.SecurityUtils;
+import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.ReservationCancelDTO;
 import com.github.acer20246.resourceflow.service.ReservationService;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
@@ -9,13 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.bind.annotation.PatchMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 /**
  * 管理员预约接口。
@@ -62,5 +58,18 @@ public class AdminReservationController {
                 SecurityUtils.currentUserId(),
                 true
         );
+    }
+    @Operation(summary = "管理员分页查询预约列表", description = "支持按状态、学号和创建时间区间过滤")
+    @GetMapping
+    public PageResult<ReservationVO> listReservations(ReservationAdminQueryDTO queryDTO) {
+        log.info("管理员查询预约列表: {}", queryDTO);
+        return reservationService.getReservationsForAdmin(queryDTO);
+    }
+
+    @Operation(summary = "管理员查询预约详情")
+    @GetMapping("/{reservationId}")
+    public ReservationVO getReservation(@PathVariable Long reservationId) {
+        log.info("管理员查询预约: {}", reservationId);
+        return reservationService.getReservationById(reservationId, SecurityUtils.currentUserId(), true);
     }
 }

@@ -3,6 +3,7 @@ package com.github.acer20246.resourceflow.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.github.acer20246.resourceflow.common.enums.Status;
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -20,7 +21,7 @@ public class User {
     private String phone;
     private String email;
     private String password;
-    private String role;
+    private UserRole role;
     private Status status;
     private Integer tokenVersion;
     private LocalDateTime createdAt;

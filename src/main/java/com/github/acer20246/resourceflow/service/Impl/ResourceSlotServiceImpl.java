@@ -7,6 +7,7 @@ import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.result.PageResult;
+import com.github.acer20246.resourceflow.config.SlotAutoProperties;
 import com.github.acer20246.resourceflow.dto.ResourceSlotDTO;
 import com.github.acer20246.resourceflow.dto.ResourceSlotPageDTO;
 import com.github.acer20246.resourceflow.entity.Resource;
@@ -23,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -39,6 +42,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
 
     private final ResourceSlotMapper resourceSlotMapper;
     private final ResourceMapper resourceMapper;
+    private final SlotAutoProperties properties;
     /**
      * 分页查询时间段。
      *
@@ -132,7 +136,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         slot.setBookingCapacity(slotDTO.getBookingCapacity());
         slot.setReservedCount(0);
         slot.setVersion(0);
-        slot.setStatus("AVAILABLE");
+        slot.setStatus(ResourceSlotStatus.AVAILABLE);
         resourceSlotMapper.insert(slot);
         return toVO(slot);
     }
@@ -147,14 +151,14 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         if (slot == null) {
             throw new BusinessException(ErrorCode.RESOURCE_SLOT_NOT_FOUND);
         }
-        String targetStatus = resolveStatus(status, slot);
+        ResourceSlotStatus targetStatus = resolveStatus(status, slot);
         // 状态未变化时直接返回，避免无意义的版本号自增
         if (targetStatus.equals(slot.getStatus())) {
             return toVO(slot);
         }
         int currentVersion = slot.getVersion() == null ? 0 : slot.getVersion();
         // 乐观锁：只有读取到的 version 仍与库中一致时才允许更新
-        if (resourceSlotMapper.updateStatusWithVersion(slotId, targetStatus, currentVersion) == 0) {
+        if (resourceSlotMapper.updateStatusWithVersion(slotId, targetStatus.name(), currentVersion) == 0) {
             log.warn("修改资源时段状态发生并发冲突: slotId={}, version={}", slotId, currentVersion);
             throw new BusinessException(ErrorCode.RESOURCE_SLOT_CONCURRENT_MODIFIED);
         }
@@ -174,16 +178,41 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         return resourceSlotMapper.expireResourceSlots(now.toLocalDate(), now.toLocalTime(), TASK_BATCH_SIZE);
     }
 
+    @Override
+    public int generateResourceSlots() {
+        List<Long> enabledResourceIds = resourceMapper.selectEnabledResourceIds();
+        LocalDate today = LocalDate.now();
+
+        List<ResourceSlot> slots = new ArrayList<>();
+        for (Long resourceId : enabledResourceIds) {
+                LocalDate targetDate = today.plusDays(properties.getAdvanceDays());
+                for (SlotAutoProperties.TimeSlice slice : properties.getTemplates()) {
+                    ResourceSlot slot = new ResourceSlot();
+                    slot.setResourceId(resourceId);
+                    slot.setSlotDate(targetDate);
+                    slot.setStartTime(slice.getStart());
+                    slot.setEndTime(slice.getEnd());
+                    slot.setBookingCapacity(properties.getDefaultCapacity());
+                    slot.setStatus(ResourceSlotStatus.AVAILABLE);
+                    slots.add(slot);
+                }
+        }
+        if (slots.isEmpty()) {
+            return 0;
+        }
+        return resourceSlotMapper.batchInsert(slots);
+    }
+
     /**
      * 启用时根据当前占用情况恢复为 AVAILABLE/FULL，避免写入数据库中不存在的 ENABLED 状态。
      */
-    private String resolveStatus(Status status, ResourceSlot slot) {
+    private ResourceSlotStatus resolveStatus(Status status, ResourceSlot slot) {
         if (status == Status.DISABLED) {
-            return ResourceSlotStatus.DISABLED.name();
+            return ResourceSlotStatus.DISABLED;
         }
         int capacity = slot.getBookingCapacity() == null ? 0 : slot.getBookingCapacity();
         int reserved = slot.getReservedCount() == null ? 0 : slot.getReservedCount();
-        return reserved >= capacity ? ResourceSlotStatus.FULL.name() : ResourceSlotStatus.AVAILABLE.name();
+        return reserved >= capacity ? ResourceSlotStatus.FULL : ResourceSlotStatus.AVAILABLE;
     }
 
     private ResourceSlotVO toVO(ResourceSlot slot) {
@@ -196,7 +225,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .bookingCapacity(slot.getBookingCapacity())
                 .reservedCount(slot.getReservedCount())
                 .version(slot.getVersion())
-                .status(slot.getStatus())
+                .status(String.valueOf(slot.getStatus()))
                 .build();
     }
 

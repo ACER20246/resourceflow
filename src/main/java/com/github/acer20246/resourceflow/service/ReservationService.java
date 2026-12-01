@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.service;
 
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.result.PageResult;
+import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.dto.ReservationPageQueryDTO;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
@@ -29,6 +30,11 @@ public interface ReservationService {
      * 分页查询当前用户的预约。
      */
     PageResult<ReservationVO> getMyReservations(Long userId, ReservationPageQueryDTO queryDTO);
+
+    /**
+     * 管理员分页查询全部预约，可按状态、学号和创建时间区间过滤。
+     */
+    PageResult<ReservationVO> getReservationsForAdmin(ReservationAdminQueryDTO queryDTO);
 
     /**
      * 取消预约。普通用户只能取消自己的预约。

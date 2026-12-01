@@ -41,7 +41,7 @@ public class CategoryServiceImpl implements CategoryService {
                 .description(category.getDescription())
                 .createdAt(category.getCreatedAt())
                 .updatedAt(category.getUpdatedAt())
-                .status(category.getStatus())
+                .status(String.valueOf(category.getStatus()))
                 .build();
     }
 
@@ -57,7 +57,7 @@ public class CategoryServiceImpl implements CategoryService {
         BeanUtils.copyProperties(categoryDTO, category);
         category.setCreatedAt(LocalDateTime.now());
         category.setUpdatedAt(LocalDateTime.now());
-        category.setStatus("ENABLED");
+        category.setStatus(Status.ENABLED);
         categoryMapper.insert(category);
     }
 
@@ -81,7 +81,7 @@ public class CategoryServiceImpl implements CategoryService {
         if (category == null) {
             throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
-        category.setStatus(status.name());
+        category.setStatus(status);
         category.setUpdatedAt(LocalDateTime.now());
         categoryMapper.updateById(category);
     }

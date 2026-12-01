@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 @Mapper
 public interface ResourceSlotMapper extends BaseMapper<ResourceSlot> {
@@ -71,4 +72,6 @@ public interface ResourceSlotMapper extends BaseMapper<ResourceSlot> {
     int expireResourceSlots(@Param("today") LocalDate today,
                             @Param("nowTime") LocalTime nowTime,
                             @Param("limit") int limit);
+
+    int batchInsert(@Param("slots") List<ResourceSlot> slots);
 }

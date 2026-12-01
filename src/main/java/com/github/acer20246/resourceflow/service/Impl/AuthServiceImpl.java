@@ -52,12 +52,12 @@ public class AuthServiceImpl implements AuthService {
             log.info("用户被禁用: {}", username);
             throw new BusinessException(ErrorCode.AUTH_USER_DISABLED);
         }
-        String token = jwtUtils.createJWT(user.getUserId(), user.getRole(), user.getTokenVersion());
+        String token = jwtUtils.createJWT(user.getUserId(), String.valueOf(user.getRole()), user.getTokenVersion());
         return AuthLoginVO.builder()
                 .username(user.getUsername())
                 .token(token) // 这里应该生成一个实际的token
                 .userId(user.getUserId())
-                .role(user.getRole())
+                .role(String.valueOf(user.getRole()))
                 .build();
     }
 
@@ -79,7 +79,7 @@ public class AuthServiceImpl implements AuthService {
         user.setCreatedAt(now);
         user.setUpdatedAt(now);
         user.setPassword(passwordEncoder.encode(user.getPassword()));
-        user.setRole(UserRole.USER.name());
+        user.setRole(UserRole.USER);
         user.setStatus(Status.ENABLED);
         try {
             authMapper.insert(user);

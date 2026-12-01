@@ -114,7 +114,7 @@ public class UserServiceImpl implements UserService {
         }
         User user = new User();
         user.setUserId(userId);
-        user.setRole(role.name());
+        user.setRole(role);
         userMapper.bumpTokenVersion(userId);
         int rows = userMapper.updateById(user);
         if(rows==0){

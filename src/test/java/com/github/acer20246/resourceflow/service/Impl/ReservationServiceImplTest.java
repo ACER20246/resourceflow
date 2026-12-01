@@ -2,8 +2,12 @@ package com.github.acer20246.resourceflow.service.Impl;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.common.result.PageResult;
+import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.entity.Reservation;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.mapper.ReservationMapper;
@@ -25,6 +29,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -35,6 +40,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -435,7 +441,6 @@ class ReservationServiceImplTest {
                 .thenReturn(List.of(finished));
         when(reservationMapper.transit(eq(RESERVATION_ID), eq("CONFIRMED"), eq("COMPLETED"), any(LocalDateTime.class)))
                 .thenReturn(1);
-        when(resourceSlotMapper.selectById(SLOT_ID)).thenReturn(buildSlot());
 
         assertThat(reservationService.completeFinishedReservations()).isEqualTo(1);
 
@@ -516,7 +521,7 @@ class ReservationServiceImplTest {
         slot.setEndTime(start.plusHours(1).toLocalTime());
         slot.setBookingCapacity(1);
         slot.setReservedCount(0);
-        slot.setStatus("AVAILABLE");
+        slot.setStatus(ResourceSlotStatus.AVAILABLE);
         return slot;
     }
 
@@ -536,7 +541,53 @@ class ReservationServiceImplTest {
         reservation.setSlotId(SLOT_ID);
         reservation.setRequestId("req-0001");
         reservation.setActiveKey(USER_ID + ":" + SLOT_ID);
-        reservation.setStatus(status);
+        reservation.setStatus(ReservationStatus.valueOf(status));
         return reservation;
+    }
+
+    @Test
+    @DisplayName("管理员查询预约：按学号过滤，不限定 userId，并转换日期区间")
+    void getReservationsForAdminFiltersByStudentNumber() {
+        LocalDate startDate = LocalDate.of(2026, 11, 1);
+        LocalDate endDate = LocalDate.of(2026, 11, 30);
+        ReservationAdminQueryDTO query = new ReservationAdminQueryDTO();
+        query.setStatus(ReservationStatus.CONFIRMED);
+        query.setStudentNumber(" 2023010101 ");
+        query.setStartDate(startDate);
+        query.setEndDate(endDate);
+        query.setPage(2);
+        query.setPageSize(20);
+
+        Page<ReservationVO> resultPage = new Page<>(2, 20);
+        resultPage.setRecords(List.of(ReservationVO.builder()
+                .reservationId(RESERVATION_ID)
+                .studentNumber("2023010101")
+                .status("CONFIRMED")
+                .build()));
+        resultPage.setTotal(1);
+        when(reservationMapper.getReservation(any(), isNull(), eq(ReservationStatus.CONFIRMED),
+                isNull(), eq("2023010101"), eq(startDate.atStartOfDay()), eq(endDate.plusDays(1).atStartOfDay())))
+                .thenReturn(resultPage);
+
+        PageResult<ReservationVO> result = reservationService.getReservationsForAdmin(query);
+
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.records()).hasSize(1);
+        assertThat(result.records().get(0).getStudentNumber()).isEqualTo("2023010101");
+        verify(reservationMapper).getReservation(any(), isNull(), eq(ReservationStatus.CONFIRMED),
+                isNull(), eq("2023010101"), eq(startDate.atStartOfDay()), eq(endDate.plusDays(1).atStartOfDay()));
+    }
+
+    @Test
+    @DisplayName("管理员查询预约：开始日期晚于结束日期时抛出参数异常")
+    void getReservationsForAdminRejectsInvalidDateRange() {
+        ReservationAdminQueryDTO query = new ReservationAdminQueryDTO();
+        query.setStartDate(LocalDate.of(2026, 12, 2));
+        query.setEndDate(LocalDate.of(2026, 12, 1));
+
+        assertThatThrownBy(() -> reservationService.getReservationsForAdmin(query))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("开始日期不能晚于结束日期");
+        verify(reservationMapper, never()).getReservation(any(), any(), any(), any(), any(), any(), any());
     }
 }

@@ -1,6 +1,7 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
@@ -39,7 +40,7 @@ class ResourceSlotServiceImplTest {
         ResourceSlot slot = new ResourceSlot();
         slot.setSlotId(1L);
         slot.setResourceId(2L);
-        slot.setStatus(status);
+        slot.setStatus(ResourceSlotStatus.valueOf(status));
         slot.setReservedCount(reservedCount);
         slot.setBookingCapacity(capacity);
         slot.setVersion(version);

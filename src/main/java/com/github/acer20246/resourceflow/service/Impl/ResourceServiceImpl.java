@@ -70,7 +70,7 @@ public class ResourceServiceImpl implements ResourceService {
         BeanUtils.copyProperties(resourceDTO, resource);
         resource.setCreatedAt(LocalDateTime.now());
         resource.setUpdatedAt(LocalDateTime.now());
-        resource.setStatus("ENABLED");
+        resource.setStatus(Status.ENABLED);
         resourceMapper.insert(resource);
     }
 
@@ -103,7 +103,7 @@ public class ResourceServiceImpl implements ResourceService {
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
-        resource.setStatus(Status.DISABLED.name());
+        resource.setStatus(Status.DISABLED);
         resource.setUpdatedAt(LocalDateTime.now());
         resourceMapper.updateById(resource);
     }
