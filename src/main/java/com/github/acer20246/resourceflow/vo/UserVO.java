@@ -1,5 +1,7 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.Status;
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,8 +19,8 @@ public class UserVO {
     private String username;
     private String phone;
     private String email;
-    private String role;
-    private String status;
+    private UserRole role;
+    private Status status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

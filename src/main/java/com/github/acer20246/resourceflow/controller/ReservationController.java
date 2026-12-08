@@ -58,7 +58,7 @@ public class ReservationController {
     }
 
     @Operation(summary = "取消预约")
-    @DeleteMapping("/{reservationId}")
+    @PostMapping("/{reservationId}")
     public ReservationVO cancelReservation(@PathVariable Long reservationId) {
         log.info("取消预约: {}", reservationId);
         return reservationService.cancelReservation(

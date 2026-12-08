@@ -108,7 +108,7 @@ class CategoryServiceImplTest {
         Category saved = captor.getValue();
         assertThat(saved.getName()).isEqualTo("研修室");
         assertThat(saved.getDescription()).isEqualTo("会议与学习空间");
-        assertThat(saved.getStatus()).isEqualTo("ENABLED");
+        assertThat(saved.getStatus()).isEqualTo(Status.ENABLED);
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isEqualTo(saved.getCreatedAt());
     }
@@ -169,7 +169,7 @@ class CategoryServiceImplTest {
         // assert
         ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);
         verify(categoryMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo("DISABLED");
+        assertThat(captor.getValue().getStatus()).isEqualTo(Status.DISABLED);
     }
 
     @Test

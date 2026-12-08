@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.Status;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -19,7 +20,7 @@ public class ResourceVO {
     private String categoryName;
     private String description;
     private Long categoryId;
-    private String status;
+    private Status status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private String location;

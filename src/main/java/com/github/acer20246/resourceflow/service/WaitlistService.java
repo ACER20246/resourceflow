@@ -21,6 +21,9 @@ public interface WaitlistService {
 
     void cancelWaitlist(Long waitlistId, Long userId);
 
+    /** 管理员取消任意用户的 WAITING 候补，仍使用条件更新防止并发重复流转。 */
+    void cancelWaitlistForAdmin(Long waitlistId);
+
     Boolean promoteNext(Long slotId);
 
     int expireWaitlists();

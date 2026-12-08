@@ -3,6 +3,10 @@ spring:
     hikari:
       maximum-pool-size: 40        # 默认 10，30 并发会有一半线程在等连接         # application.yml 里是 false，这里必须打开
 resourceflow:
+  scheduling:
+    enabled: false
+  jwt:
+    secret-key: resourceflow-test-only-secret-key-0123456789abcdef
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     host: localhost

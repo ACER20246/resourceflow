@@ -1,6 +1,6 @@
 # ResourceFlow 数据库设计
 
-本文档以 `database/init/1.sql` 为准，表名、字段名、索引名均与建表脚本一致。
+本文档以 `../database/init/01-schema.sql` 为准，表名、字段名、索引名均与建表脚本一致。
 
 ## 一、业务场景
 
@@ -167,7 +167,7 @@ erDiagram
 | `created_at` | datetime(3) | 非空 | 创建时间 |
 | `updated_at` | datetime(3) | 非空 | 更新时间 |
 
-`capacity` 是房间可容纳人数，不是预约名额；预约名额由 `resource_slot.booking_capacity` 控制。
+`capacity` 是房间可容纳人数，不是预约名额。当前业务边界为“单时段排他独占”，一个时段只允许 1 笔有效预约；`resource_slot.booking_capacity` 是**兼容未来多座区扩展的预留字段**，现阶段全链路固定为 `1`。
 
 ### 4. 时间段表 `resource_slot`
 
@@ -178,7 +178,7 @@ erDiagram
 | `slot_date` | date | 非空 | 预约日期 |
 | `start_time` | time | 非空 | 开始时间 |
 | `end_time` | time | 非空 | 结束时间，必须晚于开始时间 |
-| `booking_capacity` | int | 非空，`> 0`，默认 1 | 该时段允许的预约数量 |
+| `booking_capacity` | int | 非空，`> 0`，默认 1 | 兼容未来多座区扩展的预留字段；当前固定为 `1`（单时段排他独占） |
 | `reserved_count` | int | 非空，`0 <= reserved_count <= booking_capacity` | 当前已占用数量 |
 | `version` | int | 非空，默认 0 | 乐观锁版本号 |
 | `status` | varchar(20) | 非空，默认 `AVAILABLE` | `AVAILABLE` / `FULL` / `DISABLED` / `EXPIRED` |
@@ -194,7 +194,7 @@ erDiagram
 | `slot_id` | bigint | 非空 | 时间段 ID |
 | `source_waitlist_id` | bigint | 唯一、可空 | 递补来源候补记录 |
 | `request_id` | varchar(64) | 非空 | 客户端幂等请求号 |
-| `active_key` | varchar(128) | 唯一、可空 | 活跃预约唯一键，格式 `userId:slotId` |
+| `active_key` | varchar(128) | 唯一、可空 | 活跃预约唯一键，`CONFIRMED` 时直接存 `slot_id`，其余状态为 `NULL` |
 | `remark` | varchar(500) | 可空 | 备注 |
 | `status` | varchar(20) | 非空，默认 `CONFIRMED` | `CONFIRMED` / `CANCELLED` / `COMPLETED` / `EXPIRED` |
 | `created_at` | datetime(3) | 非空 | 创建时间 |
@@ -206,7 +206,7 @@ erDiagram
 
 预约表只保存 `slot_id`，日期、时间和研修室信息通过关联 `resource_slot`、`resource` 查询。
 
-`active_key` 只在预约处于 `CONFIRMED` 时非空。取消、完成、失效时 SQL 会显式置为 `NULL`，既保留历史，又允许用户重新预约同一时段。MySQL 唯一索引允许多个 `NULL`，适合该设计。
+`active_key` 只在预约处于 `CONFIRMED` 时非空，值就是 `slot_id`。取消、完成、失效时 SQL 会显式置为 `NULL`，既保留历史，又允许该时段被重新预约。MySQL 唯一索引允许多个 `NULL`，因此 `uk_reservations_active_key` 在物理层直接保证“同一时段最多 1 笔有效预约”，防超卖不再只依赖更新条件。
 
 ### 6. 候补表 `waitlist`
 
@@ -255,7 +255,7 @@ erDiagram
 | `category` - `resource` | 1:N | 一个分类包含多个研修室 |
 | `resource` - `resource_slot` | 1:N | 一个研修室按日期生成多个时段 |
 | `user` - `reservation` | 1:N | 一个用户可以有多笔预约 |
-| `resource_slot` - `reservation` | 1:N | 一个时段的预约上限由 `booking_capacity` 控制 |
+| `resource_slot` - `reservation` | 1:N | 当前单时段排他独占，一个时段最多 1 笔有效预约；`booking_capacity` 为未来多座区扩展预留 |
 | `user` - `waitlist` | 1:N | 一个用户可以加入多个时段的候补 |
 | `resource_slot` - `waitlist` | 1:N | 一个时段可以有多条候补 |
 | `waitlist` - `reservation` | 0..1 | 递补成功后通过 `source_waitlist_id` 关联 |
@@ -368,6 +368,8 @@ WHERE slot_id = ?
 
 影响行数为 0 表示名额已被抢完，直接返回“时段已满”，不再插入预约。
 
+当前 `booking_capacity` 固定为 `1`，上述条件更新等价于“占用即置 `FULL`”，即单时段排他独占。字段本身保留，用于未来多座区扩展。
+
 预约写入在同一个事务内完成，所有创建入口统一按“先时段行 S、再用户行 U”的顺序加锁：
 
 1. 锁定时段行（`SELECT ... FOR UPDATE`）
@@ -379,7 +381,7 @@ WHERE slot_id = ?
 7. 插入 `reservation`
 8. 提交事务；任一步失败回滚名额扣减
 
-唯一索引负责防重复，条件更新和 CHECK 负责防超卖，两者缺一不可。
+`uk_reservations_active_key` 在 `CONFIRMED` 时存 `slot_id`，从物理层保证同一时段最多 1 笔有效预约；条件更新和 CHECK 负责防超卖。两者互为兜底，缺一不可。
 
 ## 七、取消、失效与递补
 
@@ -403,8 +405,8 @@ WHERE slot_id = ?
 当前代码的实际行为：
 
 - 分类：先检查是否存在资源，存在则拒绝删除；否则物理删除
-- 研修室：物理删除
-- 用户：物理删除
+- 研修室：逻辑停用（`DISABLED`），保留历史预约关联
+- 用户：逻辑停用（`DISABLED`），并递增 `token_version` 使旧令牌失效
 - 预约、候补：不删除，通过状态字段保留历史
 
 > 如果需要保留审计与历史关联，建议后续改为逻辑停用，并补充真正的外键约束或应用层一致性校验。
@@ -426,5 +428,5 @@ WHERE slot_id = ?
 - DDL 没有建立外键约束，表间关系仅由应用层维护。
 - `operation_log` 表没有对应代码。
 - `reservation` 的 `confirmed_at` 字段不存在；`ReservationVO` 中的 `confirmedAt` 恒为 `null`。
-- 管理员侧目前没有预约列表、候补列表和时段汇总查询接口。
-- 候补过期清理方法 `expireWaitlists` 存在，但没有挂定时任务。
+- 管理员侧已提供预约列表、候补列表及管理员取消候补接口；时段汇总报表仍未实现。
+- 候补过期清理由 `WaitlistTask` 调用；测试 profile 会关闭所有定时任务以保证集成测试确定性。

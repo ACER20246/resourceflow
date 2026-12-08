@@ -41,7 +41,7 @@ public class CategoryServiceImpl implements CategoryService {
                 .description(category.getDescription())
                 .createdAt(category.getCreatedAt())
                 .updatedAt(category.getUpdatedAt())
-                .status(String.valueOf(category.getStatus()))
+                .status(category.getStatus())
                 .build();
     }
 

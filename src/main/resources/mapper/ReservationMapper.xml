@@ -61,7 +61,7 @@
         WHERE r.reservation_id = #{reservationId}
           AND r.status = 'CONFIRMED'
           AND r.checked_in_at IS NULL
-          AND TIMESTAMP(s.slot_date, s.start_time) &lt;= DATE_SUB(#{now}, INTERVAL #{graceMinutes} MINUTE)
+          AND ((s.slot_date, s.start_time) &lt;= (#{targetDate}, #{targetTime}))
     </update>
 
     <!--
@@ -72,7 +72,7 @@
         SELECT r.*
         FROM reservation r JOIN resource_slot s ON s.slot_id = r.slot_id
         WHERE r.status = 'CONFIRMED'
-          AND TIMESTAMP(s.slot_date, s.end_time) &lt; #{now}
+          AND (s.slot_date, s.end_time) &lt;= (#{targetDate}, #{targetTime})
           AND r.checked_in_at IS NOT NULL
         ORDER BY r.reservation_id
         LIMIT #{limit}
@@ -83,7 +83,7 @@
         SELECT r.*
         FROM reservation r JOIN resource_slot s ON s.slot_id = r.slot_id
         WHERE r.status = 'CONFIRMED'
-          AND TIMESTAMP(s.slot_date, s.start_time) &lt;= DATE_SUB(#{now}, INTERVAL #{gracePeriodMinutes} MINUTE)
+          AND (s.slot_date, s.start_time) &lt;= (#{targetDate}, #{targetTime})
           AND r.checked_in_at IS NULL
         ORDER BY r.reservation_id
         LIMIT #{limit}

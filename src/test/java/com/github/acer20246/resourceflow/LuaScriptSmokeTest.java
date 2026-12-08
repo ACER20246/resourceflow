@@ -18,23 +18,23 @@ class LuaScriptSmokeTest {
 
     @Autowired
     StringRedisTemplate redis;
-    @Autowired @Qualifier("slotOccupyScript")
-    DefaultRedisScript<Long> occupy;
-    @Autowired @Qualifier("slotReleaseScript") DefaultRedisScript<Long> release;
+    @Autowired @Qualifier("slotScript")
+    DefaultRedisScript<Long> compareAndDelete;
 
     @Test
-    void script_should_work() {
-        String key = "test:lua:verify";
-        redis.delete(key);
+    void script_should_only_delete_value_owned_by_caller() {
+        String key = "test:lua:compare-and-delete";
         List<String> keys = List.of(key);
-
-        assertEquals(0L, redis.execute(occupy, keys, "1", "owner-a", "60"));
-        assertEquals(1L, redis.execute(occupy, keys, "1", "owner-b", "60"));  // 已满
-        assertEquals(2L, redis.execute(occupy, keys, "1", "owner-a", "60"));  // 已持有
-        assertEquals(0L, redis.execute(release, keys, "owner-c"));            // 不是他的
-        assertEquals(1L, redis.execute(release, keys, "owner-a"));            // 释放成功
-        assertEquals(0L, redis.execute(occupy, keys, "1", "owner-b", "60"));  // 现在能占
-
         redis.delete(key);
+        try {
+            redis.opsForValue().set(key, "owner-a");
+
+            assertEquals(0L, redis.execute(compareAndDelete, keys, "owner-b"));
+            assertEquals("owner-a", redis.opsForValue().get(key));
+            assertEquals(1L, redis.execute(compareAndDelete, keys, "owner-a"));
+            assertEquals(0L, redis.execute(compareAndDelete, keys, "owner-a"));
+        } finally {
+            redis.delete(key);
+        }
     }
 }

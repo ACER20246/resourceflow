@@ -35,20 +35,10 @@ public class RedisConfig {
     }
 
     @Bean
-    public DefaultRedisScript<Long> slotOccupyScript() {
+    public DefaultRedisScript<Long> slotScript() {
         DefaultRedisScript<Long> redisScript = new DefaultRedisScript<>();
         //设置lua脚本
-        redisScript.setLocation(new ClassPathResource("lua/slot_occupy.lua"));
-        //设置返回类型
-        redisScript.setResultType(Long.class);
-        return redisScript;
-    }
-
-    @Bean
-    public DefaultRedisScript<Long> slotReleaseScript() {
-        DefaultRedisScript<Long> redisScript = new DefaultRedisScript<>();
-        //设置lua脚本
-        redisScript.setLocation(new ClassPathResource("lua/slot_release.lua"));
+        redisScript.setLocation(new ClassPathResource("lua/slot.lua"));
         //设置返回类型
         redisScript.setResultType(Long.class);
         return redisScript;

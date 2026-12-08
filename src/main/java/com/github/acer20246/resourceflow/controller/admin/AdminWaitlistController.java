@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -31,5 +33,12 @@ public class AdminWaitlistController {
     public PageResult<WaitListDetailVO> listWaitlists(WaitlistAdminQueryDTO queryDTO) {
         log.info("管理员查询候补列表: {}", queryDTO);
         return waitlistService.getWaitlistsForAdmin(queryDTO);
+    }
+
+    @Operation(summary = "管理员取消候补", description = "仅允许取消 WAITING 状态的候补记录")
+    @PatchMapping("/{waitlistId}/cancel")
+    public void cancel(@PathVariable Long waitlistId) {
+        log.info("管理员取消候补: waitlistId={}", waitlistId);
+        waitlistService.cancelWaitlistForAdmin(waitlistId);
     }
 }

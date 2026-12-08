@@ -1,6 +1,7 @@
 package com.github.acer20246.resourceflow;
 
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.dto.WaitlistDTO;
 import com.github.acer20246.resourceflow.service.ReservationGuard;
@@ -15,12 +16,14 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -63,13 +66,16 @@ class ReservationConcurrencyTest {
 
     @BeforeEach
     void setUp() {
-        // 顺序无所谓（1.sql 里没有外键），但从子到父删更安全
+        // 顺序无所谓（01-schema.sql 里没有外键），但从子到父删更安全
         jdbc.update("DELETE FROM reservation");
         jdbc.update("DELETE FROM waitlist");
         jdbc.update("DELETE FROM resource_slot");
         jdbc.update("DELETE FROM resource");
         jdbc.update("DELETE FROM `user`");
 
+        // 预约会校验分类与研修室均为 ENABLED；测试夹具不能依赖外部 seed 是否执行过。
+        jdbc.update("INSERT INTO category(category_id, name, status) VALUES (1, '并发测试分类', 'ENABLED') "
+                + "ON DUPLICATE KEY UPDATE name = '并发测试分类', status = 'ENABLED'");
         jdbc.update("INSERT INTO resource(resource_id, category_id, name, location, capacity, status) "
                 + "VALUES (?, 1, ?, 'A-101', 10, 'ENABLED')", RESOURCE_ID, "并发测试室");
 
@@ -104,9 +110,8 @@ class ReservationConcurrencyTest {
         int success = runConcurrently(THREADS, i -> new Attempt(USER_ID_BASE + i, dto("req-" + i)));
 
         assertExactlyOne(success);
-        assertEquals("1", redis.opsForHash().get(slotKey(), "n"),
-                "30 个并发过后 Redis 计数必须正好是 1，多了说明 Lua 脚本没兜住");
-        assertTrue(Boolean.TRUE.equals(redis.hasKey(slotKey())), "成功路径不释放占位，靠 TTL 自然过期");
+        assertTrue(Boolean.TRUE.equals(redis.hasKey(fullKey())), "成功后应写入短期已满标记");
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(slotKey())), "短期抢占锁必须在 finally 中释放");
     }
 
     @Test
@@ -117,13 +122,13 @@ class ReservationConcurrencyTest {
         int success = runConcurrently(THREADS, i -> new Attempt(USER_ID_BASE + i, dto("req-" + i)));
 
         assertExactlyOne(success);
-        assertFalse(Boolean.TRUE.equals(redis.hasKey(slotKey())), "降级时不应往 Redis 写任何东西");
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(slotKey())), "降级时不应写抢占锁");
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(fullKey())), "降级时不应写已满标记");
     }
 
     @Test
     @DisplayName("同一 requestId 并发 10 次：只落 1 行，且返回同一个 reservationId")
     void sameRequestIdProducesSingleReservation() throws Exception {
-        jdbc.update("UPDATE resource_slot SET booking_capacity = 10 WHERE slot_id = ?", SLOT_ID);
         List<Attempt> attempts = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
             attempts.add(new Attempt(USER_ID_BASE, dto("same-req")));
@@ -144,7 +149,6 @@ class ReservationConcurrencyTest {
     @DisplayName("闸门关闭 + 同一 requestId 并发 10 次：完全靠数据库唯一键兜底")
     void sameRequestIdProducesSingleReservationWithGateOff() throws Exception {
         ReflectionTestUtils.setField(guard, "enabled", false);
-        jdbc.update("UPDATE resource_slot SET booking_capacity = 10 WHERE slot_id = ?", SLOT_ID);
 
         List<Attempt> attempts = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -213,7 +217,7 @@ class ReservationConcurrencyTest {
         WaitlistVO retry = waitlistService.joinWaitlist(request, USER_ID_BASE);
 
         assertEquals(first.getWaitlistId(), retry.getWaitlistId());
-        assertEquals("CANCELLED", retry.getStatus());
+        assertEquals("CANCELLED", retry.getStatus().name());
         Integer rows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM waitlist WHERE user_id = ? AND request_id = ?",
                 Integer.class, USER_ID_BASE, request.getRequestId());
@@ -227,7 +231,7 @@ class ReservationConcurrencyTest {
                 LocalDate.now().minusDays(1), SLOT_ID);
         jdbc.update("INSERT INTO reservation(user_id, slot_id, request_id, active_key, status) "
                         + "VALUES (?, ?, ?, ?, 'CONFIRMED')",
-                USER_ID_BASE, SLOT_ID, "expire-no-show", USER_ID_BASE + ":" + SLOT_ID);
+                USER_ID_BASE, SLOT_ID, "expire-no-show", String.valueOf(SLOT_ID));
 
         assertEquals(1, reservationService.expireUnCheckedInReservations());
 
@@ -238,6 +242,55 @@ class ReservationConcurrencyTest {
         assertEquals("EXPIRED", jdbc.queryForObject(
                 "SELECT status FROM resource_slot WHERE slot_id = ?", String.class, SLOT_ID));
         assertEquals(0, countReserved());
+    }
+
+    @Test
+    @DisplayName("物理唯一键：同一时段第二笔 CONFIRMED 预约直接落库失败")
+    void activeKeyPhysicallyBlocksSecondConfirmedReservation() {
+        jdbc.update("INSERT INTO reservation(user_id, slot_id, request_id, active_key, status) "
+                        + "VALUES (?, ?, ?, ?, 'CONFIRMED')",
+                USER_ID_BASE, SLOT_ID, "physical-lock-1", String.valueOf(SLOT_ID));
+
+        assertThrows(DuplicateKeyException.class, () -> jdbc.update(
+                "INSERT INTO reservation(user_id, slot_id, request_id, active_key, status) "
+                        + "VALUES (?, ?, ?, ?, 'CONFIRMED')",
+                USER_ID_BASE + 1, SLOT_ID, "physical-lock-2", String.valueOf(SLOT_ID)));
+    }
+
+    @Test
+    @DisplayName("完成时间边界：已签到但时段未结束时仍保持 CONFIRMED")
+    void checkedInReservationIsNotCompletedBeforeSlotEnd() {
+        LocalDateTime now = LocalDateTime.now();
+        jdbc.update("UPDATE resource_slot SET slot_date = ?, start_time = ?, end_time = ?, "
+                        + "reserved_count = 1, status = 'FULL' WHERE slot_id = ?",
+                now.toLocalDate(), now.minusMinutes(10).toLocalTime(),
+                now.plusMinutes(50).toLocalTime(), SLOT_ID);
+        jdbc.update("INSERT INTO reservation(user_id, slot_id, request_id, active_key, status, checked_in_at) "
+                        + "VALUES (?, ?, ?, ?, 'CONFIRMED', ?)",
+                USER_ID_BASE, SLOT_ID, "not-finished-before-end", String.valueOf(SLOT_ID), now.minusMinutes(5));
+
+        assertEquals(0, reservationService.completeFinishedReservations());
+        assertEquals("CONFIRMED", jdbc.queryForObject(
+                "SELECT status FROM reservation WHERE slot_id = ?", String.class, SLOT_ID));
+        assertEquals(String.valueOf(SLOT_ID), jdbc.queryForObject(
+                "SELECT active_key FROM reservation WHERE slot_id = ?", String.class, SLOT_ID));
+    }
+
+    @Test
+    @DisplayName("完成时间边界：已签到且时段已结束后置为 COMPLETED，不回补名额")
+    void checkedInReservationCompletesAfterSlotEnd() {
+        jdbc.update("UPDATE resource_slot SET slot_date = ?, reserved_count = 1, status = 'FULL' WHERE slot_id = ?",
+                LocalDate.now().minusDays(1), SLOT_ID);
+        jdbc.update("INSERT INTO reservation(user_id, slot_id, request_id, active_key, status, checked_in_at) "
+                        + "VALUES (?, ?, ?, ?, 'CONFIRMED', ?)",
+                USER_ID_BASE, SLOT_ID, "finished-after-end", String.valueOf(SLOT_ID), LocalDateTime.now().minusDays(1));
+
+        assertEquals(1, reservationService.completeFinishedReservations());
+        assertEquals("COMPLETED", jdbc.queryForObject(
+                "SELECT status FROM reservation WHERE slot_id = ?", String.class, SLOT_ID));
+        assertNull(jdbc.queryForObject(
+                "SELECT active_key FROM reservation WHERE slot_id = ?", String.class, SLOT_ID));
+        assertEquals(1, countReserved(), "完成使用不释放历史占用计数");
     }
 
     @RepeatedTest(5)
@@ -360,9 +413,12 @@ class ReservationConcurrencyTest {
                 .build();
     }
 
-    /** 与 ReservationKeys.slot() 的实际格式对齐：slot:{resourceId}:{date}:{HH:mm}:{HH:mm}。 */
     private String slotKey() {
-        return "slot:" + RESOURCE_ID + ":" + SLOT_DATE + ":09:00:10:00";
+        return ReservationKeys.slotClaim(SLOT_ID);
+    }
+
+    private String fullKey() {
+        return ReservationKeys.slotFull(SLOT_ID);
     }
 
     private String idemKey(long userId, String requestId) {

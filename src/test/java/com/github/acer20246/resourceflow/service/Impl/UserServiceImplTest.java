@@ -3,6 +3,7 @@ package com.github.acer20246.resourceflow.service.Impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
@@ -21,7 +22,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
@@ -45,8 +46,6 @@ class UserServiceImplTest {
 
     @Mock
     private UserMapper userMapper;
-
-    @Mock private StringRedisTemplate redis;
 
     @InjectMocks
     private UserServiceImpl userService;
@@ -82,7 +81,7 @@ class UserServiceImplTest {
         // assert
         assertThat(user.getUserId()).isEqualTo(10001L);
         assertThat(user.getUsername()).isEqualTo("zhangsan");
-        assertThat(user.getStatus()).isEqualTo("ENABLED");
+        assertThat(user.getStatus()).isEqualTo(Status.ENABLED);
     }
 
     @Test
@@ -185,8 +184,8 @@ class UserServiceImplTest {
         @SuppressWarnings({"unchecked", "rawtypes"})
         ArgumentCaptor<Page> pageCaptor = ArgumentCaptor.forClass(Page.class);
         verify(userMapper).selectPage(pageCaptor.capture(), any());
-        assertThat(pageCaptor.getValue().getCurrent()).isEqualTo(2L);
-        assertThat(pageCaptor.getValue().getSize()).isEqualTo(5L);
+        assertThat(pageCaptor.getValue().getCurrent()).isEqualTo(1L);
+        assertThat(pageCaptor.getValue().getSize()).isEqualTo(10L);
         assertThat(result.records()).isEmpty();
         assertThat(result.total()).isZero();
     }
@@ -224,6 +223,19 @@ class UserServiceImplTest {
     }
 
     @Test
+    @DisplayName("修改用户信息：唯一字段冲突返回 409，而不是未处理的 500")
+    void updateUserWithDuplicateUniqueField() {
+        when(userMapper.updateById(any(User.class)))
+                .thenThrow(new DuplicateKeyException("duplicate email"));
+
+        assertThatThrownBy(() -> userService.updateUser(10001L, new UserDTO()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("用户名、学号、手机号或邮箱已被使用")
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.AUTH_USERNAME_EXISTS);
+    }
+
+    @Test
     @DisplayName("修改用户角色：参数为空时抛出业务异常")
     void changeUserRoleWithInvalidParam() {
         // act & assert
@@ -245,8 +257,8 @@ class UserServiceImplTest {
         // assert
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         verify(userMapper, times(2)).updateById(captor.capture());
-        assertThat(captor.getAllValues().get(0).getRole()).isEqualTo("ADMIN");
-        assertThat(captor.getAllValues().get(1).getRole()).isEqualTo("USER");
+        assertThat(captor.getAllValues().get(0).getRole()).isEqualTo(UserRole.ADMIN);
+        assertThat(captor.getAllValues().get(1).getRole()).isEqualTo(UserRole.USER);
     }
 
     @Test

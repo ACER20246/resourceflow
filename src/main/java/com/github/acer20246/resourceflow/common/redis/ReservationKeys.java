@@ -11,21 +11,30 @@ public final class ReservationKeys {
     private static final java.util.regex.Pattern REQUEST_ID_PATTERN = java.util.regex.Pattern.compile("^[a-zA-Z0-9_-]+$");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+    /**
+     * 创建 slotClaim(Long slotId)
+     * @param slotId
+     * @return
+     */
+    public static String slotClaim(Long slotId) {
+        Objects.requireNonNull(slotId, "slotId must not be null");
+        if(slotId <= 0) {
+            throw new IllegalArgumentException("slotId must be positive");
+        }
+        return "slot:claim:" + slotId;
+    }
 
     /**
-     * Generates a Redis key for a resource slot.
-     * @param slot The ResourceSlot object containing the slot details.
-     * @return Redis key in the format "slot:{resourceId}:{slotDate}:{startTime}:{endTime}".
+     * 创建 slotFull(Long slotId)
+     * @param slotId
+     * @return
      */
-    public static String slot(ResourceSlot slot) {
-        Objects.requireNonNull(slot, "slot must not be null");
-        Objects.requireNonNull(slot.getSlotDate(), "slotDate must not be null");
-        Objects.requireNonNull(slot.getStartTime(), "slotStartTime must not be null");
-        Objects.requireNonNull(slot.getEndTime(), "slotEndTime must not be null");
-        Objects.requireNonNull(slot.getResourceId(), "slotResourceId must not be null");
-        return "slot:" + slot.getResourceId() + ":" + slot.getSlotDate().format(DATE)
-                + ":" + slot.getStartTime().format(TIME) + ":"
-                + slot.getEndTime().format(TIME);
+    public static String slotFull(Long slotId) {
+        Objects.requireNonNull(slotId, "slotId must not be null");
+        if(slotId <= 0) {
+            throw new IllegalArgumentException("slotId must be positive");
+        }
+        return "slot:full:" + slotId;
     }
 
     /** 幂等 key：reservation:idempotent:{userId}:{requestId} */

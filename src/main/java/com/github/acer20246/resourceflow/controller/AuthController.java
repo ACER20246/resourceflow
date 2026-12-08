@@ -21,19 +21,23 @@ public class AuthController {
 
     @PostMapping("/login")
     @Tag(name = "登录", description = "用户登录接口")
-    public Result<AuthLoginVO> login(@RequestBody AuthLoginDTO loginDTO) {
+    public AuthLoginVO login(@RequestBody AuthLoginDTO loginDTO) {
         log.info("用户登录：username={}", loginDTO.getUsername());
-        AuthLoginVO authLoginVO = authService.login(loginDTO);
-        return Result.success(authLoginVO);
+        return authService.login(loginDTO);
     }
 
     @PostMapping("/register")
     @Tag(name = "注册", description = "用户注册接口")
-    public Result<AuthLoginVO> register(@RequestBody AuthRegisterDTO registerDTO) {
+    public void register(@RequestBody AuthRegisterDTO registerDTO) {
         log.info("用户注册：username={}", registerDTO.getUsername());
         authService.register(registerDTO);
-        return Result.success();
     }
 
+    @PostMapping("/logout")
+    @Tag(name = "登出", description = "用户登出接口")
+    public void logout() {
+        log.info("用户登出");
+        authService.logout();
+    }
 
 }

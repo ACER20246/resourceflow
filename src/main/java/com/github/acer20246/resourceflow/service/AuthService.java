@@ -18,4 +18,6 @@ public interface AuthService {
      * @param registerDTO
      */
     void register(AuthRegisterDTO registerDTO);
+
+    void logout();
 }

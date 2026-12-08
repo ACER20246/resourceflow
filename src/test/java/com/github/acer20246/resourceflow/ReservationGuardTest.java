@@ -8,9 +8,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,28 +29,31 @@ class ReservationGuardTest {
     @Mock
     StringRedisTemplate redis;
     @Mock
-    DefaultRedisScript<Long> occupyScript;
+    DefaultRedisScript<Long> script;
     @Mock
-    DefaultRedisScript<Long> releaseScript;
+    ValueOperations<String, String> valueOperations;
     ReservationGuard guard;
 
     @BeforeEach
     void setUp() {
-        guard = new ReservationGuard(redis, occupyScript, releaseScript);
+        guard = new ReservationGuard(redis, script);
         ReflectionTestUtils.setField(guard, "enabled", true);
-        ReflectionTestUtils.setField(guard, "slotTtlSeconds", 300);
+        ReflectionTestUtils.setField(guard, "claimTtlSeconds", 10L);
     }
 
     @Test
-    void occupy_degrades_when_redis_down() {
-        when(redis.execute(any(), anyList(), any(), any(), any()))
+    void tryClaim_degrades_when_redis_down() {
+        when(redis.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.setIfAbsent(any(), any(), any(Duration.class)))
                 .thenThrow(new RedisConnectionFailureException("down"));
-        assertEquals(ReservationGuard.OccupyResult.DEGRADED, guard.tryOccupy("k", 1, "t"));
+
+        assertEquals(ReservationGuard.ClaimResult.DEGRADED, guard.tryClaim("k", "t"));
     }
 
     @Test
-    void release_never_throws() {
-        doThrow(new RedisConnectionFailureException("down")).when(redis).execute(any(), anyList(), any());
-        assertDoesNotThrow(() -> guard.release("k", "t"));
+    void releaseClaim_never_throws() {
+        doThrow(new RedisConnectionFailureException("down"))
+                .when(redis).execute(any(), anyList(), any());
+        assertDoesNotThrow(() -> guard.releaseClaim("k", "t"));
     }
 }

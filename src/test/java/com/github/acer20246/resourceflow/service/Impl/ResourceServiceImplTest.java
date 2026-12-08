@@ -29,6 +29,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -73,6 +74,19 @@ class ResourceServiceImplTest {
         return resource;
     }
 
+    private ResourceVO buildResourceVO() {
+        return ResourceVO.builder()
+                .resourceId(1001L)
+                .categoryId(1L)
+                .categoryName("研修室")
+                .name("A101 研修室")
+                .location("1 楼 A101")
+                .capacity(12)
+                .description("配备投影仪")
+                .status(Status.ENABLED)
+                .build();
+    }
+
     private Category buildCategory() {
         Category category = new Category();
         category.setCategoryId(1L);
@@ -88,13 +102,13 @@ class ResourceServiceImplTest {
     @Test
     @DisplayName("分页查询资源：DTO 默认值为第 1 页、每页 20 条")
     void listResourcesWithDefaultPageParams() {
-        // arrange
+        // arrange：当前实现使用联表 Mapper，直接返回 ResourceVO，避免逐条查询分类。
         doAnswer(invocation -> {
-            Page<Resource> page = invocation.getArgument(0);
-            page.setRecords(List.of(buildResource()));
+            Page<ResourceVO> page = invocation.getArgument(0);
+            page.setRecords(List.of(buildResourceVO()));
             page.setTotal(1);
             return page;
-        }).when(resourceMapper).selectPage(any(), any());
+        }).when(resourceMapper).listResources(any(), isNull(), isNull(), isNull());
 
         // act
         PageResult<ResourceVO> result = resourceService.listResources(new ResourcePageQueryDTO());
@@ -102,7 +116,7 @@ class ResourceServiceImplTest {
         // assert
         @SuppressWarnings({"unchecked", "rawtypes"})
         ArgumentCaptor<Page> pageCaptor = ArgumentCaptor.forClass(Page.class);
-        verify(resourceMapper).selectPage(pageCaptor.capture(), any());
+        verify(resourceMapper).listResources(pageCaptor.capture(), isNull(), isNull(), isNull());
         assertThat(pageCaptor.getValue().getCurrent()).isEqualTo(1L);
         assertThat(pageCaptor.getValue().getSize()).isEqualTo(20L);
         assertThat(result.records()).hasSize(1);
@@ -112,15 +126,15 @@ class ResourceServiceImplTest {
     }
 
     @Test
-    @DisplayName("分页查询资源：分页参数为 null 时服务层回退为第 1 页、每页 10 条")
+    @DisplayName("分页查询资源：分页参数为 null 时服务层回退为第 1 页、每页 20 条")
     void listResourcesWithNullPageParams() {
         // arrange：分页参数显式置为 null
         doAnswer(invocation -> {
-            Page<Resource> page = invocation.getArgument(0);
+            Page<ResourceVO> page = invocation.getArgument(0);
             page.setRecords(List.of());
             page.setTotal(0);
             return page;
-        }).when(resourceMapper).selectPage(any(), any());
+        }).when(resourceMapper).listResources(any(), isNull(), isNull(), isNull());
 
         // act
         resourceService.listResources(new ResourcePageQueryDTO(null, null, null));
@@ -128,9 +142,9 @@ class ResourceServiceImplTest {
         // assert
         @SuppressWarnings({"unchecked", "rawtypes"})
         ArgumentCaptor<Page> pageCaptor = ArgumentCaptor.forClass(Page.class);
-        verify(resourceMapper).selectPage(pageCaptor.capture(), any());
+        verify(resourceMapper).listResources(pageCaptor.capture(), isNull(), isNull(), isNull());
         assertThat(pageCaptor.getValue().getCurrent()).isEqualTo(1L);
-        assertThat(pageCaptor.getValue().getSize()).isEqualTo(10L);
+        assertThat(pageCaptor.getValue().getSize()).isEqualTo(20L);
     }
 
     @Test
@@ -199,7 +213,7 @@ class ResourceServiceImplTest {
         assertThat(saved.getName()).isEqualTo("A101 研修室");
         assertThat(saved.getLocation()).isEqualTo("1 楼 A101");
         assertThat(saved.getCapacity()).isEqualTo(12);
-        assertThat(saved.getStatus()).isEqualTo("ENABLED");
+        assertThat(saved.getStatus()).isEqualTo(Status.ENABLED);
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isEqualTo(saved.getCreatedAt());
     }
@@ -265,7 +279,7 @@ class ResourceServiceImplTest {
         ArgumentCaptor<Resource> captor = ArgumentCaptor.forClass(Resource.class);
         verify(resourceMapper).updateById(captor.capture());
         assertThat(captor.getValue().getResourceId()).isEqualTo(1001L);
-        assertThat(captor.getValue().getStatus()).isEqualTo("DISABLED");
+        assertThat(captor.getValue().getStatus()).isEqualTo(Status.DISABLED);
         assertThat(captor.getValue().getUpdatedAt()).isNotNull();
         verify(resourceMapper, never()).deleteById(any(Long.class));
     }
@@ -284,6 +298,6 @@ class ResourceServiceImplTest {
         assertThat(vo.getName()).isEqualTo("A101 研修室");
         assertThat(vo.getLocation()).isEqualTo("1 楼 A101");
         assertThat(vo.getCapacity()).isEqualTo(12);
-        assertThat(vo.getStatus()).isEqualTo("ENABLED");
+        assertThat(vo.getStatus()).isEqualTo(Status.ENABLED);
     }
 }

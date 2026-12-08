@@ -61,7 +61,7 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
      * @param limit 单批上限，避免长事务
      * @return 待完成的预约
      */
-    List<Reservation> selectFinishedConfirmed(@Param("now") LocalDateTime now, @Param("limit") int limit);
+    List<Reservation> selectFinishedConfirmed(@Param("targetDate") LocalDate targetDate, @Param("targetTime") LocalTime targetTime,@Param("limit") int limit);
 
     /**
      * 签到：只有confirmed状态的预约才能签到，且只能签到一次。
@@ -73,14 +73,23 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
 
     /**
      * 查看过期的签到：将超过预约开始时间的未签到预约标记为过期。
-     * @param now 当前时间
+     * @param targetTime 当前时间
      * @param limit 单批上限，避免长事务
-     * @param gracePeriodMinutes 宽限期（分钟）
      * @return 过期的未签到预约
      */
-    List<Reservation> selectExpiredCheckIn(@Param("now") LocalDateTime now, @Param("limit") int limit,long gracePeriodMinutes);
+    List<Reservation> selectExpiredCheckIn(@Param("targetDate") LocalDate targetDate, @Param("targetTime") LocalTime targetTime, @Param("limit") int limit);
 
-    int expireUncheckedIn(@Param("reservationId") Long reservationId, @Param("now") LocalDateTime now, @Param("graceMinutes") long graceMinutes);
+    /**
+     * 将未签到的预约标记为过期。
+     * @param targetDate
+     * @param targetTime
+     * @param reservationId
+     * @return
+     */
+    int expireUncheckedIn(@Param("targetDate") LocalDate targetDate,
+                          @Param("targetTime") LocalTime targetTime,
+                          @Param("reservationId") Long reservationId,
+                          @Param("now") LocalDateTime now);
 
 
     /**

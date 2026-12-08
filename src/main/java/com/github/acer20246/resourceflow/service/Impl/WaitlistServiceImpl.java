@@ -141,20 +141,24 @@ public class WaitlistServiceImpl implements WaitlistService {
 
     @Override
     public PageResult<WaitListDetailVO> getMyWaitlists(WaitlistPageQueryDTO query, Long userId) {
-        // TODO: Implement the logic to get the user's waitlists
-        long pageNum = query.getPage() == null || query.getPage() < 1 ? 1 : query.getPage();
-        long pageSize = query.getPageSize() == null || query.getPageSize() < 1 ? 10 : query.getPageSize();
+        if (userId == null) {
+            throw new BusinessException("用户ID不能为空", ErrorCode.BAD_REQUEST);
+        }
+        WaitlistPageQueryDTO safeQuery = query == null ? new WaitlistPageQueryDTO() : query;
+        long pageNum = safeQuery.getPage() == null || safeQuery.getPage() < 1 ? 1 : safeQuery.getPage();
+        long rawPageSize = safeQuery.getPageSize() == null || safeQuery.getPageSize() < 1 ? 10 : safeQuery.getPageSize();
+        long pageSize = Math.min(rawPageSize, MAX_PAGE_SIZE);
         Page<WaitListDetailVO> page = new Page<>(pageNum, pageSize);
-        LocalDate startDate = query.getStartDate();
-        LocalDate endDate = query.getEndDate();
+        LocalDate startDate = safeQuery.getStartDate();
+        LocalDate endDate = safeQuery.getEndDate();
         if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
             throw new BusinessException("开始日期不能晚于结束日期", ErrorCode.BAD_REQUEST);
         }
         LocalDateTime from = startDate == null ? null : startDate.atStartOfDay();
         LocalDateTime to = endDate == null ? null : endDate.plusDays(1).atStartOfDay();
-        String resourceName = query.getResourceName() == null ? null : query.getResourceName().trim();
+        String resourceName = escapeLikeKeyword(safeQuery.getResourceName());
         IPage<WaitListDetailVO> resultPage = waitlistMapper.getWaitList(
-                page, userId, query.getStatus(), resourceName, null, from, to);
+                page, userId, safeQuery.getStatus(), resourceName, null, from, to);
         List<WaitListDetailVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
         return new PageResult<>(records, resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal());
     }
@@ -175,9 +179,10 @@ public class WaitlistServiceImpl implements WaitlistService {
         LocalDateTime from = startDate == null ? null : startDate.atStartOfDay();
         LocalDateTime to = endDate == null ? null : endDate.plusDays(1).atStartOfDay();
         String studentNumber = trimToNull(safeQuery.getStudentNumber());
+        String resourceName = escapeLikeKeyword(safeQuery.getResourceName());
 
         IPage<WaitListDetailVO> resultPage = waitlistMapper.getWaitList(
-                page, null, safeQuery.getStatus(), null, studentNumber, from, to);
+                page, null, safeQuery.getStatus(), resourceName, studentNumber, from, to);
         List<WaitListDetailVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
         return new PageResult<>(records, resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal());
     }
@@ -190,15 +195,33 @@ public class WaitlistServiceImpl implements WaitlistService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    private static String escapeLikeKeyword(String keyword) {
+        String trimmed = trimToNull(keyword);
+        if (trimmed == null) {
+            return null;
+        }
+        return trimmed.replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+    }
+
     @Override
     public WaitListDetailVO getWaitlistDetails(Long waitlistId, Long userId) {
+        if(userId == null) {
+            throw new BusinessException("用户ID不能为空", ErrorCode.BAD_REQUEST);
+        }
+        if(waitlistId == null) {
+            throw new BusinessException("候补记录ID不能为空", ErrorCode.BAD_REQUEST);
+        }
         Waitlist waitlist = waitlistMapper.selectById(waitlistId);
-        if(waitlist == null || !waitlist.getUserId().equals(userId)) {
+        if (waitlist == null || !Objects.equals(waitlist.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.WAITLIST_NOT_FOUND);
         }
-        WaitListDetailVO detailVO = new WaitListDetailVO();
-        BeanUtils.copyProperties(waitlist, detailVO);
-        return detailVO;
+        WaitListDetailVO detail = waitlistMapper.getWaitlistDetails(waitlistId);
+        if (detail == null) {
+            throw new BusinessException(ErrorCode.WAITLIST_NOT_FOUND);
+        }
+        return detail;
     }
 
     @Override
@@ -208,12 +231,26 @@ public class WaitlistServiceImpl implements WaitlistService {
         if (waitlist == null || !Objects.equals(waitlist.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.WAITLIST_NOT_FOUND);
         }
-        // 已递补 / 已取消 / 已过期都不再允许取消，避免把已递补记录改坏而留下孤儿预约
-        if (!STATUS_WAITING.equals(waitlist.getStatus())) {
+        cancelWaiting(waitlist, userId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelWaitlistForAdmin(Long waitlistId) {
+        Waitlist waitlist = waitlistMapper.selectById(waitlistId);
+        if (waitlist == null) {
+            throw new BusinessException(ErrorCode.WAITLIST_NOT_FOUND);
+        }
+        // 管理端由 /api/admin/** 统一鉴权；普通用户路径仍强制携带本人 userId。
+        cancelWaiting(waitlist, null);
+    }
+
+    private void cancelWaiting(Waitlist waitlist, Long ownerId) {
+        if (!WaitlistStatus.WAITING.equals(waitlist.getStatus())) {
             throw new BusinessException(ErrorCode.WAITLIST_STATUS_INVALID);
         }
-        // 条件更新：状态与归属都放在 WHERE 里，同时由 SQL 原子清空 active_key
-        if (waitlistMapper.cancelWaiting(waitlistId, userId, LocalDateTime.now()) == 0) {
+        // 状态放进 WHERE，SQL 同时清空 active_key；ownerId 为空只用于已鉴权的管理端入口。
+        if (waitlistMapper.cancelWaiting(waitlist.getWaitlistId(), ownerId, LocalDateTime.now()) == 0) {
             throw new BusinessException(ErrorCode.WAITLIST_STATUS_INVALID);
         }
     }
@@ -224,7 +261,7 @@ public class WaitlistServiceImpl implements WaitlistService {
         return WaitlistVO.builder()
                 .waitlistId(waitlist.getWaitlistId())
                 .slotId(waitlist.getSlotId())
-                .status(String.valueOf(waitlist.getStatus()))
+                .status(waitlist.getStatus())
                 .queueNo(waitlist.getQueueNo())
                 .build();
     }

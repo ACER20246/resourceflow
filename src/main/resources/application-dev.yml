@@ -1,4 +1,7 @@
 resourceflow:
+  jwt:
+    # 仅用于本机开发；部署环境不要激活 dev，并通过 JWT_SECRET_KEY 注入独立密钥。
+    secret-key: ${JWT_SECRET_KEY:resourceflow-local-dev-only-secret-key-2026}
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     host: localhost

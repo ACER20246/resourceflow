@@ -100,4 +100,12 @@ public interface WaitlistMapper extends BaseMapper<Waitlist> {
             @Param("studentNumber") String studentNumber,
             @Param("from") LocalDateTime from,
             @Param("to") LocalDateTime to);
+
+    /**
+     * 查询候补详情。
+     *
+     * @param waitlistId 候补记录 ID
+     * @return 候补详情，若不存在则返回 null
+     */
+    WaitListDetailVO getWaitlistDetails(Long waitlistId);
 }

@@ -26,6 +26,9 @@ public class ReservationAdminQueryDTO extends PageQuery {
     @Schema(description = "学号/工号，精确匹配，不传则查询全部")
     private String studentNumber;
 
+    @Schema(description = "研修室名称，模糊匹配，不传则查询全部")
+    private String resourceName;
+
     @Schema(description = "创建时间起（含），格式 yyyy-MM-dd")
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     private LocalDate startDate;

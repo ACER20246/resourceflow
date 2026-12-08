@@ -1,6 +1,6 @@
 package com.github.acer20246.resourceflow.service.Impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.Status;
@@ -22,7 +22,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -34,20 +33,15 @@ public class ResourceServiceImpl implements ResourceService {
     @Override
     public PageResult<ResourceVO> listResources(ResourcePageQueryDTO queryDTO) {
         log.info("获取资源列表");
-        long pageNum = queryDTO.getPage() == null || queryDTO.getPage() < 1 ? 1 : queryDTO.getPage();
-        long pageSize = queryDTO.getPageSize() == null || queryDTO.getPageSize() < 1 ? 10 : queryDTO.getPageSize();
-        Page<Resource> page = new Page<>(pageNum, pageSize);
-        LambdaQueryWrapper<Resource> wrapper = new LambdaQueryWrapper<>();
-        wrapper.like(queryDTO.getName() != null && !queryDTO.getName().isBlank(), Resource::getName, queryDTO.getName())
-                .eq(queryDTO.getCategoryId() != null , Resource::getCategoryId, queryDTO.getCategoryId())
-                .eq(queryDTO.getStatus() != null, Resource::getStatus,
-                        queryDTO.getStatus() == null ? null : queryDTO.getStatus().name())
-                .orderByDesc(Resource::getCreatedAt);
-        resourceMapper.selectPage(page, wrapper);
-        List<ResourceVO> records = page.getRecords().stream()
-                .map(this::convertToResourceVO)
-                .collect(Collectors.toList());
-        return new PageResult<>(records, page.getCurrent(), page.getSize(),page.getTotal());
+        ResourcePageQueryDTO query = queryDTO == null ? new ResourcePageQueryDTO() : queryDTO;
+        long pageNum = query.getPage() == null || query.getPage() < 1 ? 1 : query.getPage();
+        long pageSize = query.getPageSize() == null || query.getPageSize() < 1 ? 20 : query.getPageSize();
+        String name = query.getName() == null ? null : query.getName().trim();
+        Page<ResourceVO> page = new Page<>(pageNum, pageSize);
+        IPage<ResourceVO> resultPage = resourceMapper.listResources(
+                page, query.getCategoryId(), name == null || name.isBlank() ? null : name, query.getStatus());
+        List<ResourceVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
+        return new PageResult<>(records, page.getCurrent(), page.getSize(), resultPage.getTotal());
     }
 
     /***
@@ -58,6 +52,12 @@ public class ResourceServiceImpl implements ResourceService {
     private ResourceVO convertToResourceVO(Resource resource) {
         ResourceVO resourceVO = new ResourceVO();
         BeanUtils.copyProperties(resource, resourceVO);
+        if (resource.getCategoryId() != null) {
+            Category category = categoryMapper.selectById(resource.getCategoryId());
+            if (category != null) {
+                resourceVO.setCategoryName(category.getName());
+            }
+        }
         return resourceVO;
     }
 
@@ -111,11 +111,31 @@ public class ResourceServiceImpl implements ResourceService {
     @Override
     public ResourceVO getResource(Long resourceId) {
         log.info("查询资源详情：{}", resourceId);
+        if (resourceId == null) {
+            throw new BusinessException("资源 ID 不能为空", ErrorCode.BAD_REQUEST);
+        }
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         return convertToResourceVO(resource);
+    }
+
+    @Override
+    public void changeResourceStatus(Long resourceId, String status) {
+        Resource resource = resourceMapper.selectById(resourceId);
+        if (resource == null) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        Status newStatus;
+        try {
+            newStatus = Status.valueOf(status.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException("无效的资源状态: " + status, ErrorCode.BAD_REQUEST);
+        }
+        resource.setStatus(newStatus);
+        resource.setUpdatedAt(LocalDateTime.now());
+        resourceMapper.updateById(resource);
     }
 
     /**

@@ -1,6 +1,6 @@
 # ResourceFlow 本机开发与测试指南
 
-本文覆盖本机跑通项目、手工验证接口、自动化测试和 JMeter 压测。接口字段以 [api.md](api.md) 为准，表结构以 [er.md](er.md) 和 `database/init/1.sql` 为准。
+本文覆盖本机跑通项目、手工验证接口、自动化测试和 JMeter 压测。接口字段以 [api.md](api.md) 为准，表结构以 [er.md](er.md) 和 `../database/init/01-schema.sql` 为准。
 
 ## 一、环境准备
 
@@ -9,7 +9,7 @@
 | JDK | 21 | `pom.xml` 中 `java.version=21` |
 | Maven | 3.9+ | 仓库没有 `mvnw` |
 | Docker Desktop | 较新版本 | 启动 MySQL 与 Redis |
-| MySQL 客户端 | 可选 | 已安装时可直接连 3306 / 映射端口 3307 |
+| MySQL 客户端 | 可选 | 已安装时可直接连接 localhost:3306 |
 | JMeter | 5.6.3 | 仅压测需要，且必须用 JDK 21 运行 |
 
 IDEA：`Project SDK` 选 JDK 21；开启 Lombok 注解处理（`Settings → Build, Execution, Deployment → Compiler → Annotation Processors`）。
@@ -21,26 +21,26 @@ IDEA：`Project SDK` 选 JDK 21；开启 Lombok 注解处理（`Settings → Bui
 | 服务 | 地址 | 来源 |
 |---|---|---|
 | 应用 | `http://localhost:8080` | Spring Boot 默认端口 |
-| MySQL（容器映射） | `localhost:3307` | `compose.yaml` 的 `3307:3306` |
-| MySQL（应用配置） | `localhost:3306` | `application-dev.yml`、`application-test.yml` |
+| MySQL | `localhost:3306` | `compose.yaml` 与 dev/test 配置一致 |
 | Redis | `localhost:6379` | `compose.yaml` |
 
-> 容器端口是 **3307**，两个 profile 都写 **3306**，不改就连不上，处理方式见 3.2。
+> 当前容器映射与应用配置均为 3306；如果本机已有其他 MySQL 实例，需要同时调整 Compose 映射和应用端口。
 
 ### 2.2 Profile
 
 | Profile | 配置文件 | MySQL 库 | Redis db | 用途 |
 |---|---|---|---|---|
 | `dev` | `application-dev.yml` | `resourceflow` | 0 | 本机开发、手工联调 |
-| `test` | `application-test.yml` | `resourceflow_test` | 2 | 集成测试、并发测试 |
+| `test` | `application-test.yml` | `resourceflow_test` | 2 | 集成测试、并发测试；关闭定时任务 |
+| `prod` | `application-prod.yml` | 由 `DB_NAME` 决定，默认 `resourceflow` | 由 `REDIS_DATABASE` 决定，默认 0 | 部署；密钥和数据库账号从环境变量注入 |
 
-`application.yml` 默认 `spring.profiles.active: test`，直接 `mvn spring-boot:run` 会连测试库。本机开发请显式指定：
+`application.yml` 默认激活 `prod`，没有环境变量时会拒绝启动。本机开发请显式指定：
 
 ```powershell
 mvn spring-boot:run "-Dspring-boot.run.profiles=dev"
 ```
 
-按默认 `test` 跑时，要保证 `resourceflow_test` 已建表，手工数据也插这个库。
+运行集成测试前要保证 `resourceflow_test` 已建表；手工联调数据只插入 dev 使用的 `resourceflow`。生产至少配置 `JWT_SECRET_KEY`、`DB_USERNAME`、`DB_PASSWORD`，不要导入固定密码的种子管理员。
 
 ## 三、启动依赖
 
@@ -56,12 +56,9 @@ docker compose down -v     # 连同数据卷删除，会清库
 
 首次启动 MySQL 需要十几秒。
 
-### 3.2 解决 3307 与 3306
+### 3.2 端口冲突处理
 
-二选一：
-
-- **A（推荐）**：把 `compose.yaml` 的 `"3307:3306"` 改成 `"3306:3306"`，再 `docker compose up -d`。
-- **B**：保留 3307，把 `application-dev.yml` 与 `application-test.yml` 的 `port: 3306` 都改成 `3307`（只改一个不够），之后宿主机上的 `mysql` 命令要加 `-P 3307`。
+默认使用 `3306:3306`。本机 3306 已被占用时，可改成例如 `3307:3306`，并同步修改 `application-dev.yml` 与 `application-test.yml` 的 `port`；不能只改其中一侧。
 
 ## 四、初始化数据库
 
@@ -74,22 +71,22 @@ docker compose exec -T mysql mysql -uroot -p6666 -e "CREATE DATABASE IF NOT EXIS
 docker compose exec -T mysql mysql -uroot -p6666 -e "CREATE DATABASE IF NOT EXISTS resourceflow_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 ```
 
-密码来自 `compose.yaml` 的 `MYSQL_ROOT_PASSWORD: "6666"`；改过则下面所有命令同步替换。`1.sql` 只有 `CREATE TABLE`，不含 `CREATE DATABASE`。
+密码来自 `compose.yaml` 的 `MYSQL_ROOT_PASSWORD: "6666"`；改过则下面所有命令同步替换。`01-schema.sql` 只有 `CREATE TABLE`，不含 `CREATE DATABASE`。
 
 ### 4.2 建表
 
 ```powershell
-Get-Content .\database\init\1.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
-Get-Content .\database\init\1.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow_test
+Get-Content .\database\init\01-schema.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
+Get-Content .\database\init\01-schema.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow_test
 ```
 
 ### 4.3 导入演示数据（仅开发库）
 
 ```powershell
-Get-Content .\database\seed\2.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
+Get-Content .\database\seed\02-seed.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
 ```
 
-`2.sql` 用固定主键，**不幂等**，重复执行会主键冲突。测试库不要导种子数据，`ReservationConcurrencyTest` 会自行造数。
+`02-seed.sql` 用固定主键，**不幂等**，重复执行会主键冲突。测试库不要导种子数据，`ReservationConcurrencyTest` 会自行造数。
 
 ### 4.4 验证
 
@@ -134,7 +131,7 @@ resourceflow:
 
 ## 六、种子账号
 
-`2.sql` 中账号密码统一为 `123456`。
+`02-seed.sql` 中账号密码统一为 `123456`。
 
 | userId | username | role | status | 说明 |
 |---|---|---|---|---|
@@ -151,7 +148,7 @@ resourceflow:
 
 ## 七、手工接口冒烟
 
-前提：应用跑在 `8080`、`dev` profile、已导入 `2.sql`。用 `test` profile 时把下文库名换成 `resourceflow_test`。
+前提：应用跑在 `8080`、`dev` profile、已导入 `02-seed.sql`。用 `test` profile 时把下文库名换成 `resourceflow_test`。
 
 ### 7.1 登录并保存 token
 
@@ -197,7 +194,7 @@ $sql | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
 装了 MySQL 客户端也可直连映射端口：
 
 ```powershell
-mysql -h127.0.0.1 -P3307 -uroot -p6666 resourceflow -e "SELECT slot_id, slot_date, status FROM resource_slot ORDER BY slot_id DESC LIMIT 5;"
+mysql -h127.0.0.1 -P3306 -uroot -p6666 resourceflow -e "SELECT slot_id, slot_date, status FROM resource_slot ORDER BY slot_id DESC LIMIT 5;"
 ```
 
 ### 7.3 查询时段、创建预约、验证幂等
@@ -361,9 +358,11 @@ Surefire 文本与 XML 报告位于 `target/surefire-reports/`。
 
 ### 9.1 脚本
 
+> 以下 test1 / test2 为历史压测记录，造数时使用 `booking_capacity=10` 验证多名额扣减。当前业务边界已收敛为“单时段排他独占”，`booking_capacity` 固定为 `1`；新压测请按容量 1 造数并相应调整断言（1 个成功、其余按 `409 RESERVATION_3003` 拒绝）。历史报告保留原始口径，不复算。
+
 | 文件 | 说明 |
 |---|---|
-| `src/test/jmeter/test1/create-reservation.jmx` | 30 线程并发创建预约，用于“30 人抢 10 个名额”的并发正确性测试 |
+| `src/test/jmeter/test1/create-reservation.jmx` | 30 线程并发创建预约，历史用于“30 人抢 10 个名额”的并发正确性测试 |
 | `src/test/jmeter/test1/users.csv` | 30 个账号 `concurrent_u0` ~ `concurrent_u29`，密码 `123456` |
 | `src/test/jmeter/test1/results/` | test1 的运行结果与 HTML 报告 |
 | `src/test/jmeter/test2/test2.jmx` | 50 线程“创建 → 取消”闭环循环，用于 5 分钟稳定吞吐量测试 |
@@ -469,7 +468,7 @@ jmeter -n `
 
 报告：`src/test/jmeter/test1/results/<run>/html-report/index.html`，仓库已有示例 `run-2026-11-12-01`。
 
-### 9.5 并发正确性记录（30 人抢 10 个名额）
+### 9.5 并发正确性记录（历史：30 人抢 10 个名额）
 
 定位是**验证不超卖**，不是吞吐测试。判据：成功数恰好等于名额、数据库不超卖、失败全部是预期的“名额已满”。
 
@@ -631,7 +630,7 @@ SELECT COUNT(*) FROM waitlist;
 ### 9.8 注意事项
 
 - test1 需要 30 个 `concurrent_u*` 可登录；test2 需要 600 个账号与未过期的 `token.csv`。
-- 不要对开发库反复压测而不清理，`uk_reservations_active_key` 会阻止同一用户重复预约同一时段。
+- 不要对开发库反复压测而不清理，`uk_reservations_active_key` 会阻止同一时段出现第二笔有效预约（`CONFIRMED` 时该键直接存 `slot_id`）。
 - 观察 Redis 闸门效果保持 `resourceflow.reservation.redis.enabled=true`；压数据库兜底改为 `false` 后重启。
 - 每次运行使用新的结果目录，JMeter 不覆盖非空目录。
 - **JMeter 必须用 JDK 21**。JDK 24 下 Groovy 断言报 `Unsupported class file major version 68`，表现为 HTTP 200 但样本全部失败。
@@ -654,9 +653,9 @@ SELECT COUNT(*) FROM waitlist;
 
 | 现象 | 排查方向 |
 |---|---|
-| `Communications link failure` / `Connection refused` | MySQL 未启动，或应用连 3306 而容器映射 3307，见 3.2 |
+| `Communications link failure` / `Connection refused` | MySQL 未启动，或 Compose 映射端口与应用配置不一致，见 3.2 |
 | `Unknown database 'resourceflow_test'` | 未创建测试库，执行 4.1 |
-| `Table 'resourceflow_test.user' doesn't exist` | 未对测试库执行 `database/init/1.sql` |
+| `Table 'resourceflow_test.user' doesn't exist` | 未对测试库执行 `../database/init/01-schema.sql` |
 | `Access denied for user 'root'@...` | 密码不是 `6666`，或连错端口 / 实例 |
 | `RedisConnectionFailureException` | Redis 未启动；或先关闭闸门 `resourceflow.reservation.redis.enabled=false` 再启动 |
 | 启动时报 datasource 配置缺失 | profile 未激活，检查 `spring.profiles.active` 或启动参数 |
@@ -706,9 +705,9 @@ docker compose down -v
 
 # 建库建表
 docker compose exec -T mysql mysql -uroot -p6666 -e "CREATE DATABASE IF NOT EXISTS resourceflow_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-Get-Content .\database\init\1.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
-Get-Content .\database\init\1.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow_test
-Get-Content .\database\seed\2.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
+Get-Content .\database\init\01-schema.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
+Get-Content .\database\init\01-schema.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow_test
+Get-Content .\database\seed\02-seed.sql -Raw | docker compose exec -T mysql mysql -uroot -p6666 resourceflow
 
 # 启动
 mvn spring-boot:run "-Dspring-boot.run.profiles=dev"

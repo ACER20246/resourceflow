@@ -5,18 +5,22 @@ import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.utils.JwtUtils;
+import com.github.acer20246.resourceflow.common.utils.SecurityUtils;
 import com.github.acer20246.resourceflow.dto.AuthLoginDTO;
 import com.github.acer20246.resourceflow.dto.AuthRegisterDTO;
 import com.github.acer20246.resourceflow.entity.User;
 import com.github.acer20246.resourceflow.mapper.AuthMapper;
+import com.github.acer20246.resourceflow.mapper.UserMapper;
 import com.github.acer20246.resourceflow.service.AuthService;
 import com.github.acer20246.resourceflow.vo.AuthLoginVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -31,18 +35,25 @@ public class AuthServiceImpl implements AuthService {
 
     private final PasswordEncoder passwordEncoder;
 
+    private final UserMapper userMapper;
+
     @Override
     public AuthLoginVO login(AuthLoginDTO loginDTO) {
-        log.info("用户登录: {}", loginDTO.getUsername());
+        if (loginDTO == null || loginDTO.getUsername() == null || loginDTO.getUsername().isBlank()
+                || loginDTO.getPassword() == null || loginDTO.getPassword().isBlank()) {
+            throw new BusinessException(ErrorCode.AUTH_BAD_CREDENTIALS);
+        }
         String username = loginDTO.getUsername();
         String password = loginDTO.getPassword();
+        log.info("用户登录: {}", username);
 
         User user = authMapper.getByUsername(username);
 
         //处理各种问题
         if (user == null) {
-            log.info("用户不存在: {}", username);
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+            // 与密码错误保持相同的外部契约，避免通过 404/401 枚举已注册用户名。
+            log.info("登录凭证校验失败: {}", username);
+            throw new BusinessException(ErrorCode.AUTH_BAD_CREDENTIALS);
         }
         if (!passwordEncoder.matches(password, user.getPassword())) {
             log.info("密码错误: {}", username);
@@ -57,7 +68,7 @@ public class AuthServiceImpl implements AuthService {
                 .username(user.getUsername())
                 .token(token) // 这里应该生成一个实际的token
                 .userId(user.getUserId())
-                .role(String.valueOf(user.getRole()))
+                .role(user.getRole())
                 .build();
     }
 
@@ -86,5 +97,17 @@ public class AuthServiceImpl implements AuthService {
         } catch (DuplicateKeyException e) {
             throw new BusinessException("用户名、手机号或学号已被注册", ErrorCode.AUTH_USERNAME_EXISTS, e);
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void logout() {
+        Long userId = SecurityUtils.currentUserId();
+        log.info("用户登出: userId={}", userId);
+        int rows = userMapper.bumpTokenVersion(userId);
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        }
+        SecurityContextHolder.clearContext();
     }
 }

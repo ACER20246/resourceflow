@@ -16,4 +16,6 @@ public interface ResourceService {
     void deleteResource(Long resourceId);
 
     ResourceVO getResource(Long resourceId);
+
+    void changeResourceStatus(Long resourceId, String status);
 }

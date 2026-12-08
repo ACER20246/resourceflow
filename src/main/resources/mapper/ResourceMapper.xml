@@ -2,4 +2,21 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.github.acer20246.resourceflow.mapper.ResourceMapper">
+    <select id="listResources" resultType="com.github.acer20246.resourceflow.vo.ResourceVO">
+        SELECT r.*, c.name AS categoryName
+        FROM resource r
+        LEFT JOIN category c ON r.category_id = c.category_id
+        <where>
+            <if test="categoryId != null">
+                AND r.category_id = #{categoryId}
+            </if>
+            <if test="status != null">
+                AND r.status = #{status}
+            </if>
+            <if test="name != null and name != ''">
+                AND r.name LIKE CONCAT('%', #{name}, '%')
+            </if>
+        </where>
+        ORDER BY r.category_id, r.resource_id
+    </select>
 </mapper>

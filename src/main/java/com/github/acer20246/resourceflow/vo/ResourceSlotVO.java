@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,8 +18,9 @@ public class ResourceSlotVO {
       private LocalDate slotDate;
       private LocalTime startTime;
       private LocalTime endTime;
+      /** 兼容未来多座区扩展的预留字段，当前固定为 1（单时段排他独占）。 */
       private Integer bookingCapacity;
       private Integer reservedCount;
       private Integer version;
-      private String status;
+      private ResourceSlotStatus status;
 }

@@ -86,7 +86,7 @@ class WaitlistServiceImplTest {
                 new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
 
         assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
-        assertThat(result.getStatus()).isEqualTo("CANCELLED");
+        assertThat(result.getStatus()).isEqualTo(WaitlistStatus.CANCELLED);
         verify(resourceSlotMapper, never()).selectByIdForUpdate(anyLong());
         verify(reservationTxService, never()).validateWaitlistSlot(any());
     }
@@ -103,7 +103,7 @@ class WaitlistServiceImplTest {
                 new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
 
         assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
-        assertThat(result.getStatus()).isEqualTo("CANCELLED");
+        assertThat(result.getStatus()).isEqualTo(WaitlistStatus.CANCELLED);
         verify(resourceSlotMapper).selectByIdForUpdate(SLOT_ID);
         verify(reservationTxService, never()).validateWaitlistSlot(any());
     }
@@ -136,7 +136,7 @@ class WaitlistServiceImplTest {
                 new WaitlistDTO(SLOT_ID, "req-new-join"), USER_ID);
 
         assertThat(result.getSlotId()).isEqualTo(SLOT_ID);
-        assertThat(result.getStatus()).isEqualTo("WAITING");
+        assertThat(result.getStatus()).isEqualTo(WaitlistStatus.WAITING);
         assertThat(result.getQueueNo()).isEqualTo(1);
         verify(reservationTxService).validateWaitlistSlot(slot);
     }
@@ -213,6 +213,32 @@ class WaitlistServiceImplTest {
                 .hasMessage(ErrorCode.WAITLIST_STATUS_INVALID.getMessage());
     }
 
+    @Test
+    @DisplayName("管理员取消候补：不要求本人 userId，但仍使用 WAITING 条件更新")
+    void adminCancelUsesConditionalUpdateWithoutOwner() {
+        when(waitlistMapper.selectById(WAITLIST_ID)).thenReturn(waitlist(USER_ID, "WAITING"));
+        when(waitlistMapper.cancelWaiting(eq(WAITLIST_ID), isNull(), any(LocalDateTime.class)))
+                .thenReturn(1);
+
+        waitlistService.cancelWaitlistForAdmin(WAITLIST_ID);
+
+        verify(waitlistMapper).cancelWaiting(eq(WAITLIST_ID), isNull(), any(LocalDateTime.class));
+        verify(waitlistMapper, never()).updateById(any(Waitlist.class));
+    }
+
+    @Test
+    @DisplayName("管理员取消候补：已递补记录仍返回 409 业务冲突")
+    void adminCancelPromotedIsRejected() {
+        when(waitlistMapper.selectById(WAITLIST_ID)).thenReturn(waitlist(USER_ID, "PROMOTED"));
+
+        assertThatThrownBy(() -> waitlistService.cancelWaitlistForAdmin(WAITLIST_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.WAITLIST_STATUS_INVALID);
+
+        verify(waitlistMapper, never()).cancelWaiting(anyLong(), any(), any(LocalDateTime.class));
+    }
+
     // ── 递补 ────────────────────────────────────────────────────
 
     @Test
@@ -245,6 +271,21 @@ class WaitlistServiceImplTest {
 
         verify(waitlistMapper).expireWaitingBefore(any(LocalDate.class), any(LocalTime.class), any(LocalDateTime.class));
         verify(waitlistMapper, never()).updateById(any(Waitlist.class));
+    }
+
+    @Test
+    @DisplayName("管理员查询候补：研修室名称筛选会传递并转义 LIKE 通配符")
+    void getWaitlistsForAdminFiltersByResourceName() {
+        WaitlistAdminQueryDTO query = new WaitlistAdminQueryDTO();
+        query.setResourceName(" A%_101 ");
+        Page<WaitListDetailVO> resultPage = new Page<>(1, 10);
+        when(waitlistMapper.getWaitList(any(), isNull(), isNull(), eq("A!%!_101"),
+                isNull(), isNull(), isNull())).thenReturn(resultPage);
+
+        waitlistService.getWaitlistsForAdmin(query);
+
+        verify(waitlistMapper).getWaitList(any(), isNull(), isNull(), eq("A!%!_101"),
+                isNull(), isNull(), isNull());
     }
 
     // ── 测试数据 ────────────────────────────────────────────────
@@ -300,7 +341,7 @@ class WaitlistServiceImplTest {
         resultPage.setRecords(List.of(WaitListDetailVO.builder()
                 .waitlistId(WAITLIST_ID)
                 .studentNumber("2023010101")
-                .status("WAITING")
+                .status(WaitlistStatus.WAITING)
                 .build()));
         resultPage.setTotal(1);
         when(waitlistMapper.getWaitList(any(), isNull(), eq(WaitlistStatus.WAITING),

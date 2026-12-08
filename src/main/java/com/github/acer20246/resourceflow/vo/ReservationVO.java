@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -33,7 +34,7 @@ public class ReservationVO {
     private LocalTime startTime;
     private LocalTime endTime;
     @Schema(description = "预约状态")
-    private String status;
+    private ReservationStatus status;
     private String remark;
     private String cancelReason;
     private LocalDateTime createdAt;

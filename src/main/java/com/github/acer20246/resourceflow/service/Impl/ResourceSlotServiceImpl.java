@@ -39,6 +39,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ResourceSlotServiceImpl implements ResourceSlotService {
     private static final int TASK_BATCH_SIZE = 200;
+    /**
+     * 当前业务边界为“单时段排他独占”，每个时段只允许 1 笔有效预约。
+     * bookingCapacity 字段保留用于兼容未来多座区扩展，现阶段全链路固定为 1。
+     */
+    private static final int SINGLE_BOOKING_CAPACITY = 1;
 
     private final ResourceSlotMapper resourceSlotMapper;
     private final ResourceMapper resourceMapper;
@@ -107,11 +112,14 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
             throw new BusinessException("资源ID或时段信息不能为空", ErrorCode.BAD_REQUEST);
         }
         if (slotDTO.getSlotDate() == null || slotDTO.getStartTime() == null
-                || slotDTO.getEndTime() == null || slotDTO.getBookingCapacity() == null) {
+                || slotDTO.getEndTime() == null) {
             throw new BusinessException("时段信息不完整", ErrorCode.BAD_REQUEST);
         }
-        if (slotDTO.getBookingCapacity() <= 0) {
-            throw new BusinessException("可预约名额必须大于 0", ErrorCode.BAD_REQUEST);
+        // 单时段排他独占：bookingCapacity 为预留字段，当前只接受 1，缺省时也固定为 1
+        if (slotDTO.getBookingCapacity() != null
+                && slotDTO.getBookingCapacity() != SINGLE_BOOKING_CAPACITY) {
+            throw new BusinessException("当前仅支持单时段排他独占，bookingCapacity 必须为 1",
+                    ErrorCode.BAD_REQUEST);
         }
         if (!slotDTO.getEndTime().isAfter(slotDTO.getStartTime())) {
             throw new BusinessException("结束时间必须晚于开始时间", ErrorCode.BAD_REQUEST);
@@ -133,7 +141,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         slot.setSlotDate(slotDTO.getSlotDate());
         slot.setStartTime(slotDTO.getStartTime());
         slot.setEndTime(slotDTO.getEndTime());
-        slot.setBookingCapacity(slotDTO.getBookingCapacity());
+        slot.setBookingCapacity(SINGLE_BOOKING_CAPACITY);
         slot.setReservedCount(0);
         slot.setVersion(0);
         slot.setStatus(ResourceSlotStatus.AVAILABLE);
@@ -192,7 +200,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                     slot.setSlotDate(targetDate);
                     slot.setStartTime(slice.getStart());
                     slot.setEndTime(slice.getEnd());
-                    slot.setBookingCapacity(properties.getDefaultCapacity());
+                    slot.setBookingCapacity(SINGLE_BOOKING_CAPACITY);
                     slot.setStatus(ResourceSlotStatus.AVAILABLE);
                     slots.add(slot);
                 }
@@ -225,7 +233,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .bookingCapacity(slot.getBookingCapacity())
                 .reservedCount(slot.getReservedCount())
                 .version(slot.getVersion())
-                .status(String.valueOf(slot.getStatus()))
+                .status(slot.getStatus())
                 .build();
     }
 

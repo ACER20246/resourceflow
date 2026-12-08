@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.UserRole;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -19,5 +20,5 @@ public class AuthLoginVO {
     @Schema(description = "用户ID")
     private Long userId;
     @Schema(description = "用户角色")
-    private String role;
+    private UserRole role;
 }

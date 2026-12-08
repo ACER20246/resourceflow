@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import lombok.Data;
 
 import java.time.LocalTime;
@@ -10,7 +11,7 @@ import java.time.LocalTime;
 @Data
 public class SlotConflictVO {
     private Long reservationId;
-    private String status;
+    private ReservationStatus status;
     private Long slotId;
     private Long resourceId;
     private String resourceName;

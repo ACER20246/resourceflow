@@ -3,6 +3,7 @@ package com.github.acer20246.resourceflow.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
@@ -92,7 +93,8 @@ public class ReservationTxService {
         reservation.setRequestId(dto.getRequestId());
         reservation.setRemark(dto.getRemark());
         reservation.setStatus(target);
-        reservation.setActiveKey(userId + ":" + slot.getSlotId());
+        // 活跃键直接存 slot_id：配合 uk_reservations_active_key，物理层保证同一时段最多 1 笔有效预约
+        reservation.setActiveKey(String.valueOf(slot.getSlotId()));
         reservation.setCreatedAt(now);
         reservation.setUpdatedAt(now);
         try {
@@ -125,7 +127,7 @@ public class ReservationTxService {
             throw new BusinessException("时间段与研修室不匹配");
         }
         requireEnabledResource(slot.getResourceId());
-        if (!Objects.equals(slot.getStatus(), "AVAILABLE") && !Objects.equals(slot.getStatus(), "FULL")) {
+        if (!Objects.equals(slot.getStatus(), ResourceSlotStatus.AVAILABLE) && !Objects.equals(slot.getStatus(), ResourceSlotStatus.FULL)) {
             throw new BusinessException("该时间段不可预约");
         }
         if (slot.getSlotDate() == null || slot.getStartTime() == null || slot.getEndTime() == null) {
@@ -145,7 +147,7 @@ public class ReservationTxService {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         validateBookableSlot(slot, slot.getResourceId());
-        if (!Objects.equals(slot.getStatus(), "FULL")
+        if (!Objects.equals(slot.getStatus(), ResourceSlotStatus.FULL)
                 || slot.getBookingCapacity() == null
                 || slot.getReservedCount() == null
                 || slot.getReservedCount() < slot.getBookingCapacity()) {
@@ -158,14 +160,14 @@ public class ReservationTxService {
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
-        if (!Objects.equals(resource.getStatus(), Status.ENABLED.name())) {
+        if (!Objects.equals(resource.getStatus(), Status.ENABLED)) {
             throw new BusinessException("研修室已停用，不能预约或加入候补");
         }
         Category category = categoryMapper.selectById(resource.getCategoryId());
         if (category == null) {
             throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
-        if (!Objects.equals(category.getStatus(), Status.ENABLED.name())) {
+        if (!Objects.equals(category.getStatus(), Status.ENABLED)) {
             throw new BusinessException("所属分类已停用，不能预约或加入候补", ErrorCode.BAD_REQUEST);
         }
     }
@@ -215,7 +217,7 @@ public class ReservationTxService {
                 .slotDate(slot == null ? null : slot.getSlotDate())
                 .startTime(slot == null ? null : slot.getStartTime())
                 .endTime(slot == null ? null : slot.getEndTime())
-                .status(String.valueOf(reservation.getStatus()))
+                .status(reservation.getStatus())
                 .remark(reservation.getRemark())
                 .createdAt(reservation.getCreatedAt())
                 .cancelledAt(reservation.getCancelledAt())
@@ -239,7 +241,7 @@ public class ReservationTxService {
         LocalDateTime start = vo.getSlotDate().atTime(vo.getStartTime());
         LocalDateTime deadline = start.plusMinutes(checkInGraceMinutes);
         vo.setCheckinDeadline(deadline);
-        boolean canCheckIn = ReservationStatus.CONFIRMED.name().equals(vo.getStatus())
+        boolean canCheckIn = ReservationStatus.CONFIRMED.equals(vo.getStatus())
                 && vo.getCheckedInAt() == null
                 && !now.isBefore(start)
                 && !now.isAfter(deadline);
@@ -297,7 +299,8 @@ public class ReservationTxService {
         reservation.setSlotId(slot.getSlotId());
         reservation.setSourceWaitlistId(waitlist.getWaitlistId());
         reservation.setRequestId("WAITLIST:" + waitlist.getWaitlistId());
-        reservation.setActiveKey(userId + ":" + slot.getSlotId());
+        // 活跃键直接存 slot_id：配合 uk_reservations_active_key，物理层保证同一时段最多 1 笔有效预约
+        reservation.setActiveKey(String.valueOf(slot.getSlotId()));
         reservation.setStatus(ReservationStatus.CONFIRMED);
         reservation.setCreatedAt(now);
         reservation.setUpdatedAt(now);

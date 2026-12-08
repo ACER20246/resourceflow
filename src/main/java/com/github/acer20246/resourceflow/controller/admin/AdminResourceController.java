@@ -46,4 +46,10 @@ public class AdminResourceController {
         log.info("预约资源时段, resourceId: {}, slotDTO: {}", resourceId, slotDTO);
         return resourceSlotService.addResourceSlot(resourceId, slotDTO);
     }
+    @PatchMapping("/{resourceId}/status")
+    @Operation(summary = "修改资源状态", description = "修改资源状态接口，status 为 ENABLED 或 DISABLED")
+    public void changeResourceStatus(@PathVariable Long resourceId, @RequestParam String status) {
+        log.info("修改资源状态：{}，状态：{}", resourceId, status);
+        resourceService.changeResourceStatus(resourceId, status);
+    }
 }

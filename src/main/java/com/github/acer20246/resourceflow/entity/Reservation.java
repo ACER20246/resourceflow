@@ -19,6 +19,10 @@ public class Reservation {
     private Long slotId;
     private Long sourceWaitlistId;
     private String requestId;
+    /**
+     * 活跃预约唯一键：仅在 CONFIRMED 时存 slot_id，其余状态为 NULL。
+     * 唯一索引 uk_reservations_active_key 由此在物理层保证同一时段最多 1 笔有效预约。
+     */
     private String activeKey;
     private String remark;
     private ReservationStatus status;

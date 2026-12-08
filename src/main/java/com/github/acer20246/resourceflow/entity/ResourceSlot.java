@@ -30,10 +30,10 @@ public class ResourceSlot {
     private LocalTime endTime;
     private LocalDate slotDate;
     //预约日期
+    //兼容未来多座区扩展的预留字段，当前全链路固定为 1（单时段排他独占）
     private Integer bookingCapacity;
-    //该时间段允许预约的数量
-    private Integer reservedCount;
     //当前已确定预约数量
+    private Integer reservedCount;
     private Integer version;
     private ResourceSlotStatus status;
     private LocalDateTime createdAt;

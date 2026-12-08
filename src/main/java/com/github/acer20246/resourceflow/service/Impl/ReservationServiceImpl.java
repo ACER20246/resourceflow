@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.common.result.PageResult;
@@ -32,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -56,7 +58,6 @@ public class ReservationServiceImpl implements ReservationService {
     private static final long MAX_PAGE_SIZE = 100;
     @Value("${resourceflow.reservation.check-in-grace-minutes:15}")
     private long checkInGraceMinutes;
-
     private final ReservationMapper reservationMapper;
     private final ResourceSlotMapper resourceSlotMapper;
     private final ReservationTxService reservationTxService;
@@ -90,15 +91,24 @@ public class ReservationServiceImpl implements ReservationService {
             return reservationTxService.toVOForRequest(persisted, dto.getResourceId(), dto.getSlotId());
         }
 
-        // 只有新请求才校验当前可约状态并构建 Redis 占位参数。
+        String fullKey = ReservationKeys.slotFull(dto.getSlotId());
+        boolean fullCacheHit = guard.isSlotFull(fullKey);
+        // Redis 的“已满”标记可能因取消后的删除失败或进程崩溃而过期残留，不能直接作为拒绝依据。
+        // 命中后仍回源数据库；真正的名额判定由事务内的行锁、条件更新和唯一索引完成。
         ResourceSlot slot = reservationTxService.loadBookableSlot(dto.getResourceId(), dto.getSlotId());
-        String slotKey = ReservationKeys.slot(slot);
-        String idemKey = ReservationKeys.idempotent(userId, dto.getRequestId());
-        String token = ReservationGuard.token(userId, dto.getRequestId());
-
-        if(slot.getReservedCount()>=slot.getBookingCapacity() || "FULL".equals(slot.getStatus())) {
+        if (slot.getReservedCount() >= slot.getBookingCapacity()
+                || ResourceSlotStatus.FULL.equals(slot.getStatus())) {
+            guard.markSlotFull(fullKey);
             throw new BusinessException(ErrorCode.RESERVATION_SLOT_FULL);
         }
+        if (fullCacheHit) {
+            guard.evictSlotFull(fullKey);
+            log.info("清除已过期的时段已满标记: slotId={}", dto.getSlotId());
+        }
+
+        String slotKey = ReservationKeys.slotClaim(slot.getSlotId());
+        String idemKey = ReservationKeys.idempotent(userId, dto.getRequestId());
+        String token = ReservationGuard.token(userId, dto.getRequestId());
 
         ReservationGuard.IdemOutcome idemOutcome = guard.tryAcquire(idemKey, token);
         switch (idemOutcome.state()) {
@@ -109,35 +119,41 @@ public class ReservationServiceImpl implements ReservationService {
             }
             case IN_PROGRESS -> {
                 log.warn("幂等键正在处理中，请勿重复提交: userId={}, requestId={}", userId, dto.getRequestId());
-                throw new BusinessException("请求正在处理中，请勿重复提交");
+                throw new BusinessException(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
             }
             case DEGRADED -> log.warn("幂等键获取失败，降级处理: userId={}, requestId={}", userId, dto.getRequestId());
             case ACQUIRED -> log.info("幂等键获取成功，继续处理: userId={}, requestId={}", userId, dto.getRequestId());
         }
 
-        ReservationGuard.OccupyResult occupyResult = guard.tryOccupy(slotKey, slot.getBookingCapacity(), token);
-        if (occupyResult == ReservationGuard.OccupyResult.FULL) {
-            guard.clear(idemKey, token);
-            throw new BusinessException(ErrorCode.RESERVATION_SLOT_FULL);
-        }
-        if (occupyResult == ReservationGuard.OccupyResult.ALREADY_OCCUPIED) {
-            Reservation existing = reservationTxService.findByRequestId(userId, dto.getRequestId());
-            if (existing != null) {
-                ReservationVO result = reservationTxService.toVOForRequest(
-                        existing, dto.getResourceId(), dto.getSlotId());
-                guard.markDone(idemKey, existing.getReservationId());
-                return result;
+        ReservationGuard.ClaimResult claimResult = guard.tryClaim(slotKey, token);
+        if (claimResult == ReservationGuard.ClaimResult.BUSY) {
+            if(idemOutcome.state() == ReservationGuard.IdemState.ACQUIRED){
+                guard.clear(idemKey, token);
             }
+            throw new BusinessException(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
+        }
+        if(claimResult == ReservationGuard.ClaimResult.DEGRADED) {
+            log.warn("Redis 占位失败，降级处理: slotId={}, userId={}, requestId={}", dto.getSlotId(), userId, dto.getRequestId());
         }
         try {
             ReservationVO vo = reservationTxService.create(userId, dto);
             guard.markDone(idemKey, vo.getReservationId());
+            if(ReservationStatus.CONFIRMED.equals(vo.getStatus())){
+                guard.markSlotFull(fullKey);
+            }
             return vo;
         } catch (RuntimeException e) {
-            log.error("创建预约失败", e);
-            guard.release(slotKey, token);
-            guard.clear(idemKey, token);
+            if(idemOutcome.state() == ReservationGuard.IdemState.ACQUIRED){
+                guard.clear(idemKey, token);
+            }
+            if (e instanceof BusinessException be && ErrorCode.RESERVATION_SLOT_FULL.equals(be.getCode())) {
+                guard.markSlotFull(fullKey);
+            }
             throw e;
+        } finally {
+            if(claimResult == ReservationGuard.ClaimResult.ACQUIRED) {
+                guard.releaseClaim(slotKey, token);
+            }
         }
     }
 
@@ -185,9 +201,10 @@ public class ReservationServiceImpl implements ReservationService {
         LocalDateTime from = startDate == null ? null : startDate.atStartOfDay();
         LocalDateTime to = endDate == null ? null : endDate.plusDays(1).atStartOfDay();
         String studentNumber = trimToNull(safeQuery.getStudentNumber());
+        String resourceName = escapeLikeKeyword(safeQuery.getResourceName());
 
         IPage<ReservationVO> resultPage = reservationMapper.getReservation(
-                page, null, safeQuery.getStatus(), null, studentNumber, from, to);
+                page, null, safeQuery.getStatus(), resourceName, studentNumber, from, to);
         List<ReservationVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
         LocalDateTime now = LocalDateTime.now();
         records.forEach(vo -> reservationTxService.fillCheckInFields(vo, now));
@@ -255,7 +272,9 @@ public class ReservationServiceImpl implements ReservationService {
     @Override
     public int completeFinishedReservations() {
         LocalDateTime now = LocalDateTime.now();
-        List<Reservation> finished = reservationMapper.selectFinishedConfirmed(now, TASK_BATCH_SIZE);
+        LocalTime targetTime = now.toLocalTime();
+        LocalDate targetDate = now.toLocalDate();
+        List<Reservation> finished = reservationMapper.selectFinishedConfirmed(targetDate,targetTime, TASK_BATCH_SIZE);
         int affected = 0;
         for (Reservation reservation : finished) {
             try {
@@ -275,7 +294,7 @@ public class ReservationServiceImpl implements ReservationService {
     public boolean checkInReservation(Long reservationId, Long operatorId,boolean admin) {
         Reservation reservation = requireReservation(reservationId);
         log.info("预约签到: reservationId={}, userId={}", reservationId, operatorId);
-        if (!Objects.equals(reservation.getStatus(), ReservationStatus.CONFIRMED.name())) {
+        if (!Objects.equals(reservation.getStatus(), ReservationStatus.CONFIRMED)) {
             throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         if(!Objects.equals(reservation.getUserId(),operatorId)&&!admin) {
@@ -341,7 +360,7 @@ public class ReservationServiceImpl implements ReservationService {
      * 完成预约前置校验与状态流转：普通用户需已签到，且当前时间在时段范围内。
      */
     public void doComplete(Reservation reservation, boolean admin) {
-        if (!ReservationStatus.CONFIRMED.name().equals(reservation.getStatus())) {
+        if (!ReservationStatus.CONFIRMED.equals(reservation.getStatus())) {
             throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         if (!admin && reservation.getCheckedInAt() == null) {
@@ -394,27 +413,28 @@ public class ReservationServiceImpl implements ReservationService {
             if(resourceSlotMapper.release(reservation.getSlotId())!=1) {;
                 throw new BusinessException("名额回补失败");
             }
-            if(waitlistService.promoteNext(reservation.getSlotId()) == true ) {
+            boolean promoted = waitlistService.promoteNext(reservation.getSlotId());
+            if(promoted) {
                 log.info("已回补名额并提升候补用户: reservationId={}, slotId={}", reservation.getReservationId(), reservation.getSlotId());
+            }else{
+                registerSlotFullEvict(reservation.getSlotId());
             }
-            registerRedisRelease(reservation);
         }
         return true;
     }
 
     /** 数据库提交后再释放 Redis 占位，避免缓存状态先于事实源发生变化。 */
-    public void registerRedisRelease(Reservation reservation) {
-        ResourceSlot slot = resourceSlotMapper.selectById(reservation.getSlotId());
+    public void registerSlotFullEvict(Long slotId) {
+        ResourceSlot slot = resourceSlotMapper.selectById(slotId);
         if (slot == null) {
             throw new BusinessException("预约对应的时间段不存在");
         }
-        String key = ReservationKeys.slot(slot);
-        String token = ReservationGuard.token(reservation.getUserId(), reservation.getRequestId());
+        String fullKey = ReservationKeys.slotFull(slotId);
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        guard.release(key, token);
+                        guard.evictSlotFull(fullKey);
                     }
                 });
     }
@@ -462,19 +482,22 @@ public class ReservationServiceImpl implements ReservationService {
     @Override
     public int expireUnCheckedInReservations() {
         LocalDateTime now = LocalDateTime.now();
-        List<Reservation> expired = reservationMapper.selectExpiredCheckIn(now, TASK_BATCH_SIZE, checkInGraceMinutes);
+        LocalDateTime target = now.minusMinutes(checkInGraceMinutes);
+        LocalDate targetDate = target.toLocalDate();
+        LocalTime targetTime = target.toLocalTime();
+        List<Reservation> expired = reservationMapper.selectExpiredCheckIn(targetDate, targetTime, TASK_BATCH_SIZE);
         int affected = 0;
         for (Reservation reservation : expired) {
             try {
                 Boolean handled = transactionTemplate.execute(status -> {
+
                     int rows = reservationMapper.expireUncheckedIn(
-                            reservation.getReservationId(), now, checkInGraceMinutes);
+                            targetDate, targetTime, reservation.getReservationId(), now);
                     if (rows == 1) {
                         // 未签到被发现时时段已经开始：回补占用计数，不再分配给候补。
                         if (resourceSlotMapper.releaseExpired(reservation.getSlotId()) != 1) {
                             throw new BusinessException("回补预约名额失败", ErrorCode.INTERNAL_ERROR);
                         }
-                        registerRedisRelease(reservation);
                         return true;
                     }
                     return false;
@@ -523,6 +546,6 @@ public class ReservationServiceImpl implements ReservationService {
     public long getResourceIdByReservationId(Long reservationId) {
         Reservation reservation = requireReservation(reservationId);
         ResourceSlot slot = resourceSlotMapper.selectById(reservation.getSlotId());
-        return slot == null ? null : slot.getResourceId();
+        return slot.getResourceId();
     }
 }

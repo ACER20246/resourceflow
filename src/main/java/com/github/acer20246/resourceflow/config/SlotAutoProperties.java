@@ -13,7 +13,6 @@ import java.util.List;
 @Data
 public class SlotAutoProperties {
     private int advanceDays;
-    private int defaultCapacity;
     private List<TimeSlice> templates = new ArrayList<>();
 
     @Data

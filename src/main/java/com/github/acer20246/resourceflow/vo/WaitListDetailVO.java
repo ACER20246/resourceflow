@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.WaitlistStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -29,7 +30,7 @@ public class WaitListDetailVO {
     // 资源ID
     private Integer queueNo;
     // 该时间段内的候补序号，从 1 开始
-    private String status;
+    private WaitlistStatus status;
     //描述候补情况
     private LocalDateTime createdAt;
     //加入候补时间
@@ -37,4 +38,6 @@ public class WaitListDetailVO {
     // 候补被提升时间
     private LocalDateTime cancelledAt;
     // 候补被取消时间
+    private LocalDateTime updatedAt;
+    // 最后更新时间
 }

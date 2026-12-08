@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.vo;
 
+import com.github.acer20246.resourceflow.common.enums.Status;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,5 +18,5 @@ public class CategoryVO {
     private String description;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
-    private String status;
+    private Status status;
 }
