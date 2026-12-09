@@ -46,8 +46,11 @@ public interface ResourceSlotService {
     /**
      * 修改指定时间段的状态。
      *
+     * <p>启用时按当前占用情况落为 AVAILABLE 或 FULL；状态未变化直接返回，更新使用乐观锁。</p>
+     *
      * @param slotId 时间段 ID
-     * @param status 新状态
+     * @param status 新状态，不能为空
+     * @return 修改后的时间段视图
      */
     ResourceSlotVO changeStatus(Long slotId, Status status);
 
@@ -59,7 +62,8 @@ public interface ResourceSlotService {
 
 
     /**
-     * 为研修室生成新的时间段。
+     * 按配置模板为所有已启用研修室生成未来某天的时间段。
+     *
      * @return 生成的时间段数量
      */
     int generateResourceSlots();

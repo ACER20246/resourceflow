@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;

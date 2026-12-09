@@ -38,6 +38,12 @@ public enum ReservationStatus {
     /** 占用名额、参与时间重叠校验的状态。 */
     private static final Set<String> OCCUPYING_STATUS_NAMES = Set.of(CONFIRMED.name());
 
+    /**
+     * 判断当前状态是否可以流转到目标状态。
+     *
+     * @param target 目标状态
+     * @return 允许流转时返回 {@code true}，目标为空或不允许时返回 {@code false}
+     */
     public boolean canTransitTo(ReservationStatus target) {
         if (target == null) {
             return false;
@@ -45,10 +51,20 @@ public enum ReservationStatus {
         return TRANSITIONS.getOrDefault(this, Set.of()).contains(target);
     }
 
+    /**
+     * 判断该状态是否占用时段名额。
+     *
+     * @return 占用名额时返回 {@code true}
+     */
     public boolean isOccupying() {
         return this == CONFIRMED;
     }
 
+    /**
+     * 判断该状态是否为终态（不可再流转）。
+     *
+     * @return 终态返回 {@code true}
+     */
     public boolean isTerminal() {
         return TRANSITIONS.getOrDefault(this, Set.of()).isEmpty();
     }
@@ -66,6 +82,13 @@ public enum ReservationStatus {
         return OCCUPYING_STATUS_NAMES;
     }
 
+    /**
+     * 将字符串解析为预约状态，忽略大小写和首尾空白。
+     *
+     * @param value 状态文本
+     * @return 对应的预约状态
+     * @throws BusinessException 值为空或不是合法状态时抛出
+     */
     public static ReservationStatus of(String value) {
         if (value == null || value.isBlank()) {
             throw new BusinessException("预约状态不能为空");

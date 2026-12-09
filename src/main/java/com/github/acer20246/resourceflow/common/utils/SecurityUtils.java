@@ -32,7 +32,9 @@ public final class SecurityUtils {
     }
 
     /**
-     * 当前用户是否为管理员。
+     * 判断当前用户是否为管理员。
+     *
+     * @return 认证信息中存在 {@code ROLE_ADMIN} 权限时返回 {@code true}
      */
     public static boolean isAdmin() {
         // 获取当前认证信息

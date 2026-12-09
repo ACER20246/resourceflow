@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -24,7 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -80,9 +79,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
     }
 
     /**
-     * 查询指定研修室某一天的全部时间段。
-     *
-     * <p>按研修室 ID 和日期做等值过滤，返回结果未做排序，前端如需按时间展示应自行排序。</p>
+     * 查询指定研修室某一天的全部时间段，按开始时间升序返回。
      *
      * @param resourceId 研修室 ID
      * @param date       预约日期
@@ -105,6 +102,15 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .build();
     }
 
+    /**
+     * 为指定研修室新增时间段。
+     *
+     * <p>当前业务仅支持单时段排他独占，bookingCapacity 只接受 1；新增前会校验同室同日不存在重叠时段。</p>
+     *
+     * @param resourceId 研修室 ID
+     * @param slotDTO    时间段信息
+     * @return 新增的时间段视图
+     */
     @Override
     public ResourceSlotVO addResourceSlot(Long resourceId, ResourceSlotDTO slotDTO) {
         log.info("添加资源时段: {}, {}", resourceId, slotDTO);
@@ -149,6 +155,13 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         return toVO(slot);
     }
 
+    /**
+     * 修改时间段状态：更新使用乐观锁，版本冲突时抛出并发修改异常。
+     *
+     * @param slotId 时间段 ID
+     * @param status 新状态
+     * @return 修改后的时间段视图
+     */
     @Override
     public ResourceSlotVO changeStatus(Long slotId, Status status) {
         log.info("修改资源时段状态: {}, {}", slotId, status);
@@ -186,6 +199,11 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         return resourceSlotMapper.expireResourceSlots(now.toLocalDate(), now.toLocalTime(), TASK_BATCH_SIZE);
     }
 
+    /**
+     * 按配置模板为所有已启用研修室批量生成未来某天的时间段。
+     *
+     * @return 生成的时间段数量
+     */
     @Override
     public int generateResourceSlots() {
         List<Long> enabledResourceIds = resourceMapper.selectEnabledResourceIds();
@@ -237,6 +255,12 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .build();
     }
 
+    /**
+     * 按 ID 查询时间段。
+     *
+     * @param slotId 时间段 ID
+     * @return 时间段，不存在时返回 null
+     */
     public ResourceSlot getSlotById(Long slotId) {
         log.info("获取资源时段通过时段ID: {}", slotId);
         return resourceSlotMapper.selectById(slotId);

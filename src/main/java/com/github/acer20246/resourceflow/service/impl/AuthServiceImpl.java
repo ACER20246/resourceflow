@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.Status;
@@ -24,6 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
+/**
+ * 认证服务实现。
+ *
+ * <p>登录失败统一返回凭证错误，避免暴露用户名是否存在；注册依赖数据库唯一约束兜底并发重复注册；
+ * 登出通过递增令牌版本使已签发的 JWT 失效。</p>
+ */
 @Service
 @Slf4j
 @RequiredArgsConstructor
@@ -49,7 +55,6 @@ public class AuthServiceImpl implements AuthService {
 
         User user = authMapper.getByUsername(username);
 
-        //处理各种问题
         if (user == null) {
             // 与密码错误保持相同的外部契约，避免通过 404/401 枚举已注册用户名。
             log.info("登录凭证校验失败: {}", username);
@@ -66,7 +71,7 @@ public class AuthServiceImpl implements AuthService {
         String token = jwtUtils.createJWT(user.getUserId(), String.valueOf(user.getRole()), user.getTokenVersion());
         return AuthLoginVO.builder()
                 .username(user.getUsername())
-                .token(token) // 这里应该生成一个实际的token
+                .token(token)
                 .userId(user.getUserId())
                 .role(user.getRole())
                 .build();
@@ -77,10 +82,9 @@ public class AuthServiceImpl implements AuthService {
         if (registerDTO == null
                 || registerDTO.getUsername() == null || registerDTO.getUsername().isBlank()
                 || registerDTO.getPassword() == null || registerDTO.getPassword().isBlank()) {
-            throw new BusinessException("用户名或密码不能为空", ErrorCode.BAD_REQUEST);
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
         }
         log.info("用户注册: {}", registerDTO.getUsername());
-        // 实现注册逻辑
         User user = new User();
         BeanUtils.copyProperties(registerDTO, user);
         if (authMapper.getByUsername(registerDTO.getUsername()) != null) {
@@ -95,7 +99,7 @@ public class AuthServiceImpl implements AuthService {
         try {
             authMapper.insert(user);
         } catch (DuplicateKeyException e) {
-            throw new BusinessException("用户名、手机号或学号已被注册", ErrorCode.AUTH_USERNAME_EXISTS, e);
+            throw new BusinessException(ErrorCode.AUTH_USERNAME_EXISTS);
         }
     }
 

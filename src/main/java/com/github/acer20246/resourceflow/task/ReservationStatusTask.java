@@ -20,7 +20,9 @@ public class ReservationStatusTask {
     private final ReservationService reservationService;
 
     /**
-     * 处理过期预约, 过期未签到的预约状态更新为已过期。
+     * 处理过期预约，将超过开始时间仍未签到的预约置为已过期。
+     *
+     * <p>循环分批处理直到没有可处理数据；上一次执行结束后间隔 10 分钟再次触发。</p>
      */
     @Scheduled(fixedDelay = 1000 * 60 * 10) //10分钟执行一次
     public void expiredNoShow () {
@@ -33,7 +35,9 @@ public class ReservationStatusTask {
     }
 
     /**
-     * 处理已结束预约, 已结束的预约状态更新为已完成。
+     * 处理已结束预约，将使用时间已过且已签到的预约置为已完成。
+     *
+     * <p>循环分批处理直到没有可处理数据；上一次执行结束后间隔 10 分钟再次触发。</p>
      */
     @Scheduled(fixedDelay = 1000 * 60 * 10 ) //10分钟执行一次
     public void completeFinishedReservations () {

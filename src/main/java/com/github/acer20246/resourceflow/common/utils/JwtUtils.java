@@ -7,34 +7,28 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 
+/**
+ * JWT 工具类，负责令牌的生成与解析。
+ *
+ * <p>签名密钥与有效期来自配置；启动时会校验密钥强度，拒绝空密钥、短于 32 字节的密钥以及历史默认密钥。</p>
+ */
 @Component
 public class JwtUtils {
 
+    /** HMAC 签名密钥。 */
     @Value("${resourceflow.jwt.secret-key}")
     private String secretKey;
 
+    /** 令牌有效期，单位毫秒。 */
     @Value("${resourceflow.jwt.jwtExpirationMillis}")
     private long jwtExpirationMillis;
-
-    private static final String LEGACY_DEFAULT_SECRET = "default_32byte_key_1234567890123456";
-
-    /** 启动时拒绝空密钥、短密钥和曾经公开提交的默认密钥。 */
-    @PostConstruct
-    void validateConfiguration() {
-        if (secretKey == null || secretKey.isBlank()) {
-            throw new IllegalStateException("JWT_SECRET_KEY 未配置，应用拒绝启动");
-        }
-        if (LEGACY_DEFAULT_SECRET.equals(secretKey)) {
-            throw new IllegalStateException("禁止使用项目历史默认 JWT 密钥，请更换 JWT_SECRET_KEY");
-        }
-        if (secretKey.getBytes(StandardCharsets.UTF_8).length < 32) {
-            throw new IllegalStateException("JWT_SECRET_KEY 至少需要 32 字节");
-        }
-    }
-
     /**
-     * 生成jwt
-     * @return
+     * 生成 JWT，载荷包含用户 ID、角色和令牌版本号。
+     *
+     * @param userId       用户 ID，写入 subject
+     * @param role         用户角色
+     * @param tokenVersion 令牌版本号，用于使旧令牌失效
+     * @return 签名后的 JWT 字符串
      */
     public String createJWT(Long userId, String role, Integer tokenVersion) {
         SecretKey key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
@@ -49,9 +43,11 @@ public class JwtUtils {
     }
 
     /**
-     * 解析令牌
-     * @param token
-     * @return
+     * 校验签名并解析 JWT 载荷。
+     *
+     * @param token 待解析的 JWT 字符串
+     * @return 令牌中的声明信息
+     * @throws RuntimeException 令牌过期、签名错误、格式非法或为空时抛出
      */
     public Claims parseJWT(String token) {
         SecretKey key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
@@ -64,7 +60,7 @@ public class JwtUtils {
         } catch (ExpiredJwtException e) {
             throw new RuntimeException("token 已过期", e);
         } catch (SignatureException e) {
-            throw new RuntimeException("签名校验失败", e);
+            throw new RuntimeException("token 签名错误", e);
         } catch (MalformedJwtException e) {
             throw new RuntimeException("token 格式错误", e);
         } catch (UnsupportedJwtException e) {

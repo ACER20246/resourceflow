@@ -23,26 +23,46 @@ import java.time.LocalTime;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ReservationVO {
+    /** 预约 ID */
     private Long reservationId;
+    /** 预约人用户 ID */
     private Long userId;
+    /** 预约人学号 */
     private String studentNumber;
+    /** 预约人用户名 */
     private String username;
-    private Long resourceId;//研修室 ID
+    /** 研修室 ID */
+    private Long resourceId;
+    /** 研修室名称 */
     private String resourceName;
+    /** 时间段 ID */
     private Long slotId;
+    /** 预约日期 */
     private LocalDate slotDate;
+    /** 时间段开始时间 */
     private LocalTime startTime;
+    /** 时间段结束时间 */
     private LocalTime endTime;
     @Schema(description = "预约状态")
     private ReservationStatus status;
+    /** 预约备注 */
     private String remark;
+    /** 取消原因，仅已取消的预约有值 */
     private String cancelReason;
+    /** 预约创建时间 */
     private LocalDateTime createdAt;
+    /** 预约确认时间 */
     private LocalDateTime confirmedAt;
+    /** 预约取消时间 */
     private LocalDateTime cancelledAt;
+    /** 预约完成时间 */
     private LocalDateTime completedAt;
+    /** 预约过期时间 */
     private LocalDateTime expiredAt;
+    /** 实际签到时间 */
     private LocalDateTime checkedInAt;
+    /** 签到截止时间，超过后预约可能被置为过期 */
     private LocalDateTime checkinDeadline;
+    /** 当前是否允许签到，由预约状态和签到时间窗共同决定 */
     private boolean canCheckIn;
 }

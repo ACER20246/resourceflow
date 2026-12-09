@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -37,8 +37,6 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Objects;
 
-import static com.github.acer20246.resourceflow.common.enums.ErrorCode.RESERVATION_FORBIDDEN;
-
 /**
  * 预约服务实现。
  *
@@ -46,6 +44,9 @@ import static com.github.acer20246.resourceflow.common.enums.ErrorCode.RESERVATI
  * 的顺序执行，所有创建入口（直接预约、候补递补）统一按先时段、后用户的顺序加锁；
  * 库存扣减依赖数据库条件更新保证不超卖；状态变更统一走
  * {@code ReservationStatus} 状态机，取消与失效会回补名额。</p>
+ *
+ * <p>Redis 仅用于前置削峰和幂等加速：时段已满缓存、排他抢占锁和请求幂等键均允许失败降级，
+ * 最终正确性由数据库行锁、条件更新与唯一索引保证。</p>
  */
 @Slf4j
 @Service
@@ -56,6 +57,7 @@ public class ReservationServiceImpl implements ReservationService {
     private static final int TASK_BATCH_SIZE = 200;
     /** 分页查询每页最大条数限制，防止大页码导致 OOM 或慢查询。 */
     private static final long MAX_PAGE_SIZE = 100;
+    /** 预约签到宽限期（分钟），超过该时间未签到的 CONFIRMED 预约会被过期。 */
     @Value("${resourceflow.reservation.check-in-grace-minutes:15}")
     private long checkInGraceMinutes;
     private final ReservationMapper reservationMapper;
@@ -64,10 +66,6 @@ public class ReservationServiceImpl implements ReservationService {
     private final ReservationGuard guard;
     private final WaitlistService waitlistService;
     private final TransactionTemplate transactionTemplate;
-
-    /** PENDING 状态超时时间（分钟），超过后自动失效并回补名额。 */
-    @Value("${resourceflow.reservation.pending-timeout-minutes:15}")
-    private long pendingTimeoutMinutes;
 
     @Override
     public ReservationVO getReservationById(Long reservationId, Long operatorId, boolean admin) {
@@ -78,13 +76,21 @@ public class ReservationServiceImpl implements ReservationService {
         return reservationTxService.toVO(reservation);
     }
 
+    /**
+     * 创建预约的编排入口：先做持久化幂等与时段预检查，再获取 Redis 幂等权和排他抢占锁，
+     * 最后委托 {@link ReservationTxService#create} 在单个事务内完成落库。
+     *
+     * <p>本方法自身不开启事务，避免外层事务提前固定快照而影响写事务中的行锁与重叠校验；
+     * Redis 抢占失败时降级放行，正确性仍由数据库保证。</p>
+     *
+     * @param userId 预约用户 ID
+     * @param dto    创建预约请求
+     * @return 创建或幂等命中的预约详情
+     */
     @Override
-    // 注意：这里不能开事务。真正的写事务在 reservationTxService.create() 里，
-    // 由它以「先锁 S 再锁 U」的顺序开启；若外层先开事务，loadBookableSlot 的普通读
-    // 会提前固定 RR 快照，使 U 锁后的重叠校验读到旧数据。
     public ReservationVO createReservation(Long userId, ReservationDTO dto) {
+        // 校验请求合法性，抛出 BusinessException 表示请求不合法
         validateCreateRequest(userId, dto);
-
         // 持久化幂等优先于时段状态校验：首次请求成功后，即使时段开始或停用，重试仍能取回原结果。
         Reservation persisted = reservationTxService.findByRequestId(userId, dto.getRequestId());
         if (persisted != null) {
@@ -212,9 +218,10 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
+     * 转义 LIKE 查询中的通配符，避免用户输入被当作模式匹配。
      *
-     * @param keyword
-     * @return
+     * @param keyword 原始关键字
+     * @return 转义后的关键字，空白或空串返回 null
      */
     private static String escapeLikeKeyword(String keyword) {
         if (keyword == null) {
@@ -289,6 +296,16 @@ public class ReservationServiceImpl implements ReservationService {
         return affected;
     }
 
+    /**
+     * 确认到场：仅 CONFIRMED 且未签到的预约可签到，需在时段开始后、宽限期截止前完成。
+     *
+     * <p>通过条件更新避免并发重复签到。</p>
+     *
+     * @param reservationId 预约 ID
+     * @param operatorId    操作人 ID
+     * @param admin         是否为管理员
+     * @return true 表示签到成功
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean checkInReservation(Long reservationId, Long operatorId,boolean admin) {
@@ -298,7 +315,6 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         if(!Objects.equals(reservation.getUserId(),operatorId)&&!admin) {
-            log.error("无权操作他人的预约");
             throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         if(reservation.getCheckedInAt() != null) {
@@ -439,7 +455,12 @@ public class ReservationServiceImpl implements ReservationService {
                 });
     }
 
-    // 获取预约实体，若不存在则抛出异常
+    /**
+     * 按 ID 获取预约，不存在时抛出 RESERVATION_NOT_FOUND。
+     *
+     * @param reservationId 预约 ID
+     * @return 预约实体
+     */
     public Reservation requireReservation(Long reservationId) {
         Reservation reservation = reservationMapper.selectById(reservationId);
         if (reservation == null) {
@@ -513,7 +534,12 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 完成预约
+     * 完成预约：普通用户需已签到，管理员可跳过该限制；当前时间必须处于时段范围内。
+     *
+     * @param reservationId 预约 ID
+     * @param aLong         操作人 ID
+     * @param admin         是否为管理员
+     * @return 完成后的预约详情
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -526,8 +552,11 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 检查用户是否已经在该时间段的预约中
-     * @return true 如果用户已经在预约中，false 否则
+     * 检查用户是否已在该时段拥有 CONFIRMED 预约。
+     *
+     * @param userId 用户 ID
+     * @param slotId 时间段 ID
+     * @return true 表示已存在有效预约
      */
     @Override
     public boolean isUserInReservation(Long userId, Long slotId) {

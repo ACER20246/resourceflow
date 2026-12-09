@@ -21,6 +21,11 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * JWT 认证过滤器：解析请求头中的令牌，校验用户状态与令牌版本后写入 SecurityContext。
+ *
+ * <p>令牌无效时仅清空认证信息并继续过滤链，由 Spring Security 统一返回 401。</p>
+ */
 @Component
 @Slf4j
 @RequiredArgsConstructor

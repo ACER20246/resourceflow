@@ -14,7 +14,11 @@ import com.github.acer20246.resourceflow.common.filter.TraceIdFilter;
  * </ul>
  * HTTP 状态码始终由响应状态行表达，不要写进 body。
  *
- * @param <T> 响应数据类型
+ * @param code    业务码
+ * @param message 提示文案
+ * @param data    响应数据
+ * @param traceId 请求链路 ID，便于日志排查
+ * @param <T>     响应数据类型
  */
 public record Result<T>(
         String code,
@@ -26,14 +30,34 @@ public record Result<T>(
     /** 成功响应的业务码 */
     public static final String SUCCESS_CODE = "200";
 
+    /**
+     * 构造无数据的成功响应。
+     *
+     * @param <T> 响应数据类型
+     * @return 成功响应
+     */
     public static <T> Result<T> success() {
         return new Result<>(SUCCESS_CODE, "success", null, TraceIdFilter.getTraceId());
     }
 
+    /**
+     * 构造携带数据的成功响应。
+     *
+     * @param data 响应数据
+     * @param <T>  响应数据类型
+     * @return 成功响应
+     */
     public static <T> Result<T> success(T data) {
         return new Result<>(SUCCESS_CODE, "success", data, TraceIdFilter.getTraceId());
     }
 
+    /**
+     * 使用错误码的默认提示文案构造失败响应。
+     *
+     * @param code 业务错误码
+     * @param <T>  响应数据类型
+     * @return 失败响应
+     */
     public static <T> Result<T> error(ErrorCode code) {
         return error(code, code.getMessage());
     }

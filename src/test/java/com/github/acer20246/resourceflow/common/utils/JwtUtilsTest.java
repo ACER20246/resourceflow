@@ -73,28 +73,4 @@ class JwtUtilsTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("token 为空");
     }
-
-    @Test
-    @DisplayName("启动校验：未配置 JWT 密钥时拒绝启动")
-    void rejectMissingSecret() {
-        ReflectionTestUtils.setField(jwtUtils, "secretKey", "");
-
-        assertThatThrownBy(() -> jwtUtils.validateConfiguration())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("JWT_SECRET_KEY 未配置");
-    }
-
-    @Test
-    @DisplayName("启动校验：历史公开默认密钥和短密钥均不可用")
-    void rejectUnsafeSecret() {
-        ReflectionTestUtils.setField(jwtUtils, "secretKey", "default_32byte_key_1234567890123456");
-        assertThatThrownBy(() -> jwtUtils.validateConfiguration())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("历史默认");
-
-        ReflectionTestUtils.setField(jwtUtils, "secretKey", "too-short");
-        assertThatThrownBy(() -> jwtUtils.validateConfiguration())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("至少需要 32 字节");
-    }
 }

@@ -11,6 +11,12 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * 分类查询接口（用户端，只读）。
+ *
+ * <p>基础路径 {@code /api/categories}，允许匿名访问；分类的增删改由管理端
+ * {@code AdminCategoryController} 负责。</p>
+ */
 @Slf4j
 @RestController
 @RequestMapping("/api/categories")
@@ -20,6 +26,11 @@ public class CategoryController {
 
     private final CategoryService categoryService;
 
+    /**
+     * 查询全部分类（含启用和禁用）。
+     *
+     * @return 分类列表
+     */
     @Operation(summary = "获取分类列表", description = "获取分类列表接口")
     @GetMapping
     public List<CategoryVO> listCategories() {

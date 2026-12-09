@@ -82,7 +82,15 @@ public class ReservationGuard {
         static IdemOutcome done(Long id) { return new IdemOutcome(IdemState.DONE, id); }
     }
 
-    /** owner token 统一由 userId:requestId 构成，避免不同用户撞同一个占位标记。 */
+    /**
+     * 生成持有者令牌。
+     *
+     * <p>令牌统一由 {@code userId:requestId} 组成，避免不同用户使用相同 requestId 时互相覆盖占位标记。</p>
+     *
+     * @param userId    用户 ID
+     * @param requestId 请求幂等 ID
+     * @return 持有者令牌
+     */
     public static String token(Long userId, String requestId) {
         return userId + ":" + requestId;
     }
@@ -140,7 +148,15 @@ public class ReservationGuard {
     }
 
     /**
-     * 尝试获取幂等锁。
+     * 尝试获取幂等处理权。
+     *
+     * <p>成功时写入 {@code PROCESSING:token} 并返回 ACQUIRED；已有相同请求在处理返回 IN_PROGRESS；
+     * 已处理完成（值为 {@code DONE:reservationId}）返回 DONE。Redis 关闭或异常时降级为 DEGRADED 放行，
+     * 由数据库唯一约束兜底。</p>
+     *
+     * @param idemKey 幂等键
+     * @param token   持有者令牌，通常由 {@link #token(Long, String)} 生成
+     * @return 幂等判定结果
      */
     public IdemOutcome tryAcquire(String idemKey, String token) {
         if (!enabled || isBlank(idemKey) || isBlank(token) || processingTtlSeconds <= 0) {
@@ -186,7 +202,11 @@ public class ReservationGuard {
     }
 
     /**
-     * 尝试获取时段短 TTL 排他抢占锁。
+     * 尝试获取时段短 TTL 排他抢占锁，用于削峰，不承担最终正确性。
+     *
+     * @param claimKey 抢占锁键
+     * @param token    持有者令牌
+     * @return ACQUIRED 表示抢到；BUSY 表示已被其他请求占用；DEGRADED 表示 Redis 不可用已降级放行
      */
     public ClaimResult tryClaim(String claimKey, String token) {
         if (!enabled || isBlank(claimKey) || isBlank(token) || claimTtlSeconds <= 0) {
@@ -209,7 +229,10 @@ public class ReservationGuard {
     }
 
     /**
-     * 原子比对持有者 token 后释放排他抢占锁。
+     * 通过 Lua 脚本原子比对持有者令牌后释放排他抢占锁，避免误删他人持有的锁。
+     *
+     * @param claimKey 抢占锁键
+     * @param token    当前持有者令牌
      */
     public void releaseClaim(String claimKey, String token) {
         if (!enabled || isBlank(claimKey) || isBlank(token)) {
@@ -246,7 +269,10 @@ public class ReservationGuard {
     }
 
     /**
-     * 原子比对 PROCESSING token 后清理处理中幂等键。
+     * 通过 Lua 脚本原子比对处理中令牌后清除幂等键，处理失败时用于允许同一请求重试。
+     *
+     * @param idemKey 幂等键
+     * @param token   当前持有者令牌
      */
     public void clear(String idemKey, String token) {
         if (!enabled || isBlank(idemKey) || isBlank(token)) {

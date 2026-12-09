@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -41,6 +41,13 @@ import java.util.List;
 import java.util.Objects;
 
 
+/**
+ * 候补服务实现。
+ *
+ * <p>加入候补在时段行锁内先复查幂等记录再校验时段状态，保证已取消、已递补等历史请求可以安全重试。
+ * 取消和过期均使用条件更新并清空活跃键，防止同一用户同一时段产生多条有效候补。
+ * 递补依赖调用方已持有时间段行锁，按队首顺序跳过无效用户。</p>
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -57,10 +64,13 @@ public class WaitlistServiceImpl implements WaitlistService {
     private final ReservationMapper reservationMapper;
 
     /**
-     * 加入等待列表
-     * @param item 等待列表条目
+     * 加入候补：先在时段行锁内复查幂等记录，再校验时段已满且可候补，最后去重并排队。
+     *
+     * <p>同一 requestId 重试返回已有结果；并发重复提交由唯一键兜底并回读已存在记录。</p>
+     *
+     * @param item   候补请求
      * @param userId 当前用户 ID
-     * @return 加入后的等待列表条目
+     * @return 加入后的候补记录
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -255,7 +265,10 @@ public class WaitlistServiceImpl implements WaitlistService {
         }
     }
     /**
-     * 将 Waitlist 实体转换为 WaitlistVO
+     * 将 Waitlist 实体转换为轻量候补视图。
+     *
+     * @param waitlist 候补实体
+     * @return 候补视图
      */
     public WaitlistVO convertToWaitlistVO(Waitlist waitlist) {
         return WaitlistVO.builder()
@@ -267,9 +280,13 @@ public class WaitlistServiceImpl implements WaitlistService {
     }
 
     /**
-     * 提升等待列表中的下一个用户
-     * @param slotId 资源时段 ID
-     * @return 提升后的等待列表详情，如果没有等待用户则返回 null
+     * 递补该时段队首候补：跳过已停用或存在预约冲突的用户，成功创建预约后将候补标记为已递补。
+     *
+     * <p>依赖调用方已持有时间段行锁；业务失败（用户失效、冲突等）标记跳过后继续处理下一位，
+     * 数据库等系统异常则抛出以触发回滚和重试。</p>
+     *
+     * @param slotId 时间段 ID
+     * @return true 表示成功递补一人，false 表示没有可递补的候补或时段已不可用
      */
     @Override
     @Transactional(rollbackFor = Exception.class, noRollbackFor = BusinessException.class,
@@ -329,9 +346,11 @@ public class WaitlistServiceImpl implements WaitlistService {
     }
 
     /**
-     * 检查用户是否有与给定资源时段重叠的预约
+     * 检查用户是否已在该时段拥有 CONFIRMED 预约。
+     *
      * @param userId 用户 ID
-     * @return true 如果有重叠的预约，false 否则
+     * @param slotId 时间段 ID
+     * @return true 表示已存在有效预约
      */
     private boolean isUserInReservation(Long userId, Long slotId) {
         return reservationMapper.selectCount(new LambdaQueryWrapper<Reservation>()
@@ -359,8 +378,11 @@ public class WaitlistServiceImpl implements WaitlistService {
     }
 
     /**
-     * 检查用户是否已经在该时间段的等待列表
-     * @return true 如果用户已经在等待列表中，false 否则
+     * 检查用户是否已在该时段处于 WAITING 候补中。
+     *
+     * @param userId 用户 ID
+     * @param slotId 时间段 ID
+     * @return true 表示已在候补队列中
      */
     public boolean isUserInWaitlist(Long userId, Long slotId) {
         LambdaQueryWrapper<Waitlist> wrapper = new LambdaQueryWrapper<>();
@@ -371,10 +393,10 @@ public class WaitlistServiceImpl implements WaitlistService {
     }
 
     /**
-     * 过期等待列表条目。按关联时段的开始时间（已开场或已过期）单条批量 UPDATE 完成，
-     * 同时显式清空 active_key，避免过期记录继续占用 uk_waitlists_active_key 导致用户无法重新排队。
+     * 过期候补记录：按关联时段的开始时间（已开场或已过期）批量更新，并显式清空活跃键，
+     * 避免过期记录继续占用唯一键导致用户无法重新排队。
      *
-     * @return 过期的条目数量
+     * @return 过期的候补数量
      */
     @Override
     public int expireWaitlists() {

@@ -77,6 +77,8 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 }
 ```
 
+请求 DTO 的字段约束由 Bean Validation 声明；校验失败返回 `400 COMMON_0001`，`message` 为首个字段错误提示。
+
 ## 二、认证
 
 ### 2.1 注册
@@ -564,7 +566,7 @@ CONFIRMED -> EXPIRED
 }
 ```
 
-`pageSize` 最大为 100，超过时按 100 处理。
+分页参数由 Bean Validation 校验：`page >= 1`，`pageSize` 取值 `1 ~ 100`，越界返回 `400 COMMON_0001`。
 
 ### 7.3 查询候补详情
 
@@ -649,7 +651,7 @@ WAITING -> EXPIRED
 
 `GET /api/admin/users`
 
-查询参数：`username`（模糊匹配）、`studentNumber`（精确匹配）、`status`（`ENABLED` / `DISABLED`）、`page`（默认 1）、`pageSize`（默认 10，分页插件最大 100）。
+查询参数：`username`（模糊匹配）、`studentNumber`（精确匹配）、`status`（`ENABLED` / `DISABLED`）、`page`（默认 1）、`pageSize`（默认 10，最大 100）。
 
 响应 `data` 为 `PageResult<UserVO>`。
 

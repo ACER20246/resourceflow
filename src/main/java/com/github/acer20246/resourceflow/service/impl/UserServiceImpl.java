@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -24,6 +24,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * 用户服务实现。
+ *
+ * <p>状态、角色变更与停用都在事务内完成；禁用、改角色和停用会递增令牌版本，
+ * 使该用户已签发的 JWT 立即失效。</p>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor

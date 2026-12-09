@@ -10,13 +10,17 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.UUID;
 
+/**
+ * 链路追踪过滤器：为每个请求生成或沿用 TraceId，写入 MDC 与响应头，便于日志关联。
+ */
 public class TraceIdFilter extends OncePerRequestFilter {
     private static final String TRACE_ID="traceId";
     private static final String TRACE_ID_HEADER = "X-TraceId";
 
     /**
-     * 获取当前请求的TraceID
-     * @return
+     * 获取当前请求的 TraceId。
+     *
+     * @return 当前线程 MDC 中的 TraceId，不存在时返回 {@code null}
      */
     public static String getTraceId(){
         return MDC.get(TRACE_ID);

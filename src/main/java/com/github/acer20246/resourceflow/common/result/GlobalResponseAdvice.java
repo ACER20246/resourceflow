@@ -12,6 +12,11 @@ import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
+/**
+ * 全局响应包装：把 Controller 返回值自动包装为 {@link Result}，保证响应结构统一。
+ *
+ * <p>Swagger 文档、Actuator 端点、二进制资源、字符串等已有专用格式或消息转换器的返回值保持原样。</p>
+ */
 @ControllerAdvice
 public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
     private final HttpServletRequest request;
@@ -20,16 +25,22 @@ public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
         this.request = request;
     }
 
+    /**
+     * 判断本次响应是否需要进行统一包装。
+     *
+     * @param returnType    Controller 方法返回类型
+     * @param converterType 选中的消息转换器类型
+     * @return 需要包装时返回 {@code true}
+     */
     @Override
-    //Class<?> returnClass = returnType.getParameterType();获取返回数据类型。class
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        if (path.startsWith("/v3/api-docs")) {
+        if (path.startsWith("/v3/api-docs") || path.startsWith("/actuator")) {
             return false;
         }
 
         Class<?> returnClass = returnType.getParameterType();
-        //已经是统一相应不包装
+        //已经是统一响应，无需重复包装
         if(Result.class.isAssignableFrom(returnClass)) {
             return false;
         }
@@ -51,10 +62,20 @@ public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
         return true;
     }
 
+    /**
+     * 包装响应体；Swagger 文档相关请求直接返回原始内容，避免文档加载失败。
+     *
+     * @param body                原始响应体
+     * @param returnType          Controller 方法返回类型
+     * @param selectedContentType 选中的响应内容类型
+     * @param selectedConverterType 选中的消息转换器类型
+     * @param request             当前请求
+     * @param response            当前响应
+     * @return 包装后的响应体或原始响应体
+     */
     @Override
     public @Nullable Object beforeBodyWrite(@Nullable Object body, MethodParameter returnType, MediaType selectedContentType, Class<? extends HttpMessageConverter<?>> selectedConverterType, ServerHttpRequest request, ServerHttpResponse response) {
-        // SpringDoc endpoints must return the raw OpenAPI document/configuration.
-        // Wrapping swagger-config makes Swagger UI fall back to its Petstore URL.
+        // SpringDoc 接口必须返回原始文档，包装后 Swagger UI 会回退到默认的 Petstore 地址
         String path = request.getURI().getPath();
         if ("/v3/api-docs".equals(path) || path.startsWith("/v3/api-docs/")) {
             return body;

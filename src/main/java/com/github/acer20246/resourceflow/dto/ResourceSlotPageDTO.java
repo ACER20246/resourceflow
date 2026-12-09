@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.dto;
 
 import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -25,6 +26,7 @@ import java.util.Date;
 @Data
 public class ResourceSlotPageDTO extends PageQuery {
     /** 研修室 ID，不传则查询全部研修室 */
+    @Positive(message = "研修室 ID 必须为正数")
     private Long resourceId;
     /** 开始时间下限（含），格式 HH:mm:ss */
     @DateTimeFormat(pattern = "HH:mm:ss")
