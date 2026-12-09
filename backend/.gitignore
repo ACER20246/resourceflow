@@ -1,0 +1,6 @@
+target/
+.idea/
+*.iml
+.workbuddy
+jmeter.log
+src/test/jmeter/**
