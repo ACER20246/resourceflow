@@ -1,7 +1,12 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
+import com.github.acer20246.resourceflow.common.enums.WaitlistStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.common.result.PageResult;
+import com.github.acer20246.resourceflow.dto.WaitlistAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.WaitlistDTO;
 import com.github.acer20246.resourceflow.entity.Reservation;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
@@ -12,6 +17,7 @@ import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
 import com.github.acer20246.resourceflow.mapper.UserMapper;
 import com.github.acer20246.resourceflow.mapper.WaitlistMapper;
 import com.github.acer20246.resourceflow.service.ReservationTxService;
+import com.github.acer20246.resourceflow.vo.WaitListDetailVO;
 import com.github.acer20246.resourceflow.vo.WaitlistVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,12 +30,14 @@ import org.springframework.dao.DuplicateKeyException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,7 +56,6 @@ class WaitlistServiceImplTest {
     private static final Long OTHER_USER_ID = 20002L;
     private static final Long SLOT_ID = 30001L;
     private static final Long WAITLIST_ID = 40001L;
-
     @Mock
     private ResourceSlotMapper resourceSlotMapper;
 
@@ -79,7 +86,7 @@ class WaitlistServiceImplTest {
                 new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
 
         assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
-        assertThat(result.getStatus()).isEqualTo("CANCELLED");
+        assertThat(result.getStatus()).isEqualTo(WaitlistStatus.CANCELLED);
         verify(resourceSlotMapper, never()).selectByIdForUpdate(anyLong());
         verify(reservationTxService, never()).validateWaitlistSlot(any());
     }
@@ -96,7 +103,7 @@ class WaitlistServiceImplTest {
                 new WaitlistDTO(SLOT_ID, existing.getRequestId()), USER_ID);
 
         assertThat(result.getWaitlistId()).isEqualTo(WAITLIST_ID);
-        assertThat(result.getStatus()).isEqualTo("CANCELLED");
+        assertThat(result.getStatus()).isEqualTo(WaitlistStatus.CANCELLED);
         verify(resourceSlotMapper).selectByIdForUpdate(SLOT_ID);
         verify(reservationTxService, never()).validateWaitlistSlot(any());
     }
@@ -129,7 +136,7 @@ class WaitlistServiceImplTest {
                 new WaitlistDTO(SLOT_ID, "req-new-join"), USER_ID);
 
         assertThat(result.getSlotId()).isEqualTo(SLOT_ID);
-        assertThat(result.getStatus()).isEqualTo("WAITING");
+        assertThat(result.getStatus()).isEqualTo(WaitlistStatus.WAITING);
         assertThat(result.getQueueNo()).isEqualTo(1);
         verify(reservationTxService).validateWaitlistSlot(slot);
     }
@@ -206,6 +213,32 @@ class WaitlistServiceImplTest {
                 .hasMessage(ErrorCode.WAITLIST_STATUS_INVALID.getMessage());
     }
 
+    @Test
+    @DisplayName("管理员取消候补：不要求本人 userId，但仍使用 WAITING 条件更新")
+    void adminCancelUsesConditionalUpdateWithoutOwner() {
+        when(waitlistMapper.selectById(WAITLIST_ID)).thenReturn(waitlist(USER_ID, "WAITING"));
+        when(waitlistMapper.cancelWaiting(eq(WAITLIST_ID), isNull(), any(LocalDateTime.class)))
+                .thenReturn(1);
+
+        waitlistService.cancelWaitlistForAdmin(WAITLIST_ID);
+
+        verify(waitlistMapper).cancelWaiting(eq(WAITLIST_ID), isNull(), any(LocalDateTime.class));
+        verify(waitlistMapper, never()).updateById(any(Waitlist.class));
+    }
+
+    @Test
+    @DisplayName("管理员取消候补：已递补记录仍返回 409 业务冲突")
+    void adminCancelPromotedIsRejected() {
+        when(waitlistMapper.selectById(WAITLIST_ID)).thenReturn(waitlist(USER_ID, "PROMOTED"));
+
+        assertThatThrownBy(() -> waitlistService.cancelWaitlistForAdmin(WAITLIST_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.WAITLIST_STATUS_INVALID);
+
+        verify(waitlistMapper, never()).cancelWaiting(anyLong(), any(), any(LocalDateTime.class));
+    }
+
     // ── 递补 ────────────────────────────────────────────────────
 
     @Test
@@ -240,6 +273,21 @@ class WaitlistServiceImplTest {
         verify(waitlistMapper, never()).updateById(any(Waitlist.class));
     }
 
+    @Test
+    @DisplayName("管理员查询候补：研修室名称筛选会传递并转义 LIKE 通配符")
+    void getWaitlistsForAdminFiltersByResourceName() {
+        WaitlistAdminQueryDTO query = new WaitlistAdminQueryDTO();
+        query.setResourceName(" A%_101 ");
+        Page<WaitListDetailVO> resultPage = new Page<>(1, 10);
+        when(waitlistMapper.getWaitList(any(), isNull(), isNull(), eq("A!%!_101"),
+                isNull(), isNull(), isNull())).thenReturn(resultPage);
+
+        waitlistService.getWaitlistsForAdmin(query);
+
+        verify(waitlistMapper).getWaitList(any(), isNull(), isNull(), eq("A!%!_101"),
+                isNull(), isNull(), isNull());
+    }
+
     // ── 测试数据 ────────────────────────────────────────────────
 
     private Waitlist waitlist(Long userId, String status) {
@@ -251,7 +299,7 @@ class WaitlistServiceImplTest {
         waitlist.setRequestId("req-" + WAITLIST_ID);
         waitlist.setActiveKey(userId + ":" + SLOT_ID);
         waitlist.setQueueNo(1);
-        waitlist.setStatus(status);
+        waitlist.setStatus(WaitlistStatus.valueOf(status));
         return waitlist;
     }
 
@@ -264,7 +312,7 @@ class WaitlistServiceImplTest {
         slot.setEndTime(LocalTime.of(10, 0));
         slot.setBookingCapacity(1);
         slot.setReservedCount(0);
-        slot.setStatus("FULL");
+        slot.setStatus(ResourceSlotStatus.FULL);
         return slot;
     }
 
@@ -274,5 +322,38 @@ class WaitlistServiceImplTest {
         user.setUsername("waitlist-user");
         user.setStatus(com.github.acer20246.resourceflow.common.enums.Status.ENABLED);
         return user;
+    }
+
+    @Test
+    @DisplayName("管理员查询候补：按学号过滤，不限定 userId，并转换日期区间")
+    void getWaitlistsForAdminFiltersByStudentNumber() {
+        LocalDate startDate = LocalDate.of(2026, 11, 1);
+        LocalDate endDate = LocalDate.of(2026, 11, 30);
+        WaitlistAdminQueryDTO query = new WaitlistAdminQueryDTO();
+        query.setStatus(WaitlistStatus.WAITING);
+        query.setStudentNumber(" 2023010101 ");
+        query.setStartDate(startDate);
+        query.setEndDate(endDate);
+        query.setPage(1);
+        query.setPageSize(10);
+
+        Page<WaitListDetailVO> resultPage = new Page<>(1, 10);
+        resultPage.setRecords(List.of(WaitListDetailVO.builder()
+                .waitlistId(WAITLIST_ID)
+                .studentNumber("2023010101")
+                .status(WaitlistStatus.WAITING)
+                .build()));
+        resultPage.setTotal(1);
+        when(waitlistMapper.getWaitList(any(), isNull(), eq(WaitlistStatus.WAITING),
+                isNull(), eq("2023010101"), eq(startDate.atStartOfDay()), eq(endDate.plusDays(1).atStartOfDay())))
+                .thenReturn(resultPage);
+
+        PageResult<WaitListDetailVO> result = waitlistService.getWaitlistsForAdmin(query);
+
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.records()).hasSize(1);
+        assertThat(result.records().get(0).getStudentNumber()).isEqualTo("2023010101");
+        verify(waitlistMapper).getWaitList(any(), isNull(), eq(WaitlistStatus.WAITING),
+                isNull(), eq("2023010101"), eq(startDate.atStartOfDay()), eq(endDate.plusDays(1).atStartOfDay()));
     }
 }

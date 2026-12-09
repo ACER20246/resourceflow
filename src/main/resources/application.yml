@@ -32,20 +32,38 @@ springdoc:
 
 resourceflow:
   jwt:
-    # 设置jwt签名加密时使用的秘钥
-    secret-key: ${JWT_SECRET_KEY:default_32byte_key_1234567890123456}
+    # 非本地环境必须通过 JWT_SECRET_KEY 注入，禁止回退到仓库中的公开密钥。
+    secret-key: ${JWT_SECRET_KEY:}
     # 设置jwt过期时间
     jwtExpirationMillis: 7200000
 
   reservation:
     # 设置资源预留时间，单位为分钟
     initial-status: CONFIRMED
-    pending-timeout-minutes: 15          # 代码读的是这个名，不是 reservation-expiration-minutes
-    check-in-grace-minutes: 15
+    pending-timeout-minutes: 15
+    check-in-grace-minutes: 15           # 签到宽限期，单位为分钟
     redis:
       enabled: true
-      slot-ttl-seconds: 300
+      claim-ttl-seconds: 10
+      full-ttl-seconds: 300
       idempotent-ttl-seconds: 86400
+      processing-ttl-seconds: 60
+  slot:
+    advance-days: 1
+    templates:
+          - start: "08:30:00"
+            end: "10:00:00"
+          - start: "10:30:00"
+            end: "12:00:00"
+          - start: "13:30:00"
+            end: "15:00:00"
+          - start: "15:30:00"
+            end: "17:00:00"
+          - start: "18:30:00"
+            end: "20:00:00"
+          - start: "20:30:00"
+            end: "22:00:00"
+
 
 
 

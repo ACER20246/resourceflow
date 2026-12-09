@@ -17,6 +17,13 @@ public enum ResourceSlotStatus {
     /** 已过期：时段已过期。 */
     EXPIRED;
 
+    /**
+     * 将字符串解析为时段状态，忽略大小写和首尾空白。
+     *
+     * @param value 状态文本
+     * @return 对应的时段状态
+     * @throws BusinessException 值为空或不是合法状态时抛出
+     */
     public static ResourceSlotStatus of(String value) {
         if (value == null || value.isBlank()) {
             throw new BusinessException("时段状态不能为空", ErrorCode.BAD_REQUEST);

@@ -54,6 +54,7 @@ public enum ErrorCode {
     RESERVATION_OVERLAP("RESERVATION_3005", "该时段与已有预约冲突", HttpStatus.CONFLICT),
     RESERVATION_STATUS_INVALID("RESERVATION_3006", "当前预约状态不允许该操作", HttpStatus.CONFLICT),
     RESERVATION_CONCURRENT_MODIFIED("RESERVATION_3007", "预约状态已被并发修改，请刷新后重试", HttpStatus.CONFLICT),
+    RESERVATION_REQUEST_IN_PROGRESS("RESERVATION_3008", "请求正在处理中，请稍后重试", HttpStatus.CONFLICT),
     RESERVATION_REQUEST_CONFLICT("RESERVATION_3009", "requestId 已用于其他预约请求", HttpStatus.CONFLICT),
     RESERVATION_CREATE_FAILED("RESERVATION_3004", "创建预约失败", HttpStatus.INTERNAL_SERVER_ERROR),
 
@@ -65,8 +66,11 @@ public enum ErrorCode {
     WAITLIST_REQUEST_CONFLICT("WAITLIST_4005", "requestId 已用于其他候补请求", HttpStatus.CONFLICT);
 
 
+    /** 业务码，如 {@code COMMON_0001}。 */
     private final String code;
+    /** 默认提示文案。 */
     private final String message;
+    /** 对应的 HTTP 状态。 */
     private final HttpStatus httpStatus;
 
     ErrorCode(String code, String message, HttpStatus httpStatus) {

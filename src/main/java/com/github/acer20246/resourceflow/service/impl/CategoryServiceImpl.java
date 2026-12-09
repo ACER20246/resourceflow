@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
@@ -15,11 +15,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * 分类服务实现。
+ *
+ * <p>分类名称在写入前做存在性校验，并发场景由数据库唯一约束兜底；
+ * 删除前会检查是否仍有关联研修室。</p>
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -57,7 +62,7 @@ public class CategoryServiceImpl implements CategoryService {
         BeanUtils.copyProperties(categoryDTO, category);
         category.setCreatedAt(LocalDateTime.now());
         category.setUpdatedAt(LocalDateTime.now());
-        category.setStatus("ENABLED");
+        category.setStatus(Status.ENABLED);
         categoryMapper.insert(category);
     }
 
@@ -81,7 +86,7 @@ public class CategoryServiceImpl implements CategoryService {
         if (category == null) {
             throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
-        category.setStatus(status.name());
+        category.setStatus(status);
         category.setUpdatedAt(LocalDateTime.now());
         categoryMapper.updateById(category);
     }

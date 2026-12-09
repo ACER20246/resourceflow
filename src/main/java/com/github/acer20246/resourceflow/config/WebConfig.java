@@ -12,9 +12,16 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.Locale;
 
+/**
+ * Web 层通用配置：注册 TraceId 过滤器，并统一处理枚举类型的请求参数绑定。
+ */
 @Configuration
-//处理traceId的过滤器注册与统一枚举入参转换
 public class WebConfig implements WebMvcConfigurer {
+    /**
+     * 注册 TraceId 过滤器，使其覆盖所有请求路径。
+     *
+     * @return 过滤器注册对象
+     */
     @Bean
     public FilterRegistrationBean<TraceIdFilter>  traceIdFilter() {
         FilterRegistrationBean<TraceIdFilter> registrationBean = new FilterRegistrationBean<>();
@@ -25,6 +32,11 @@ public class WebConfig implements WebMvcConfigurer {
         return registrationBean;
     }
 
+    /**
+     * 注册大小写不敏感的枚举转换器，供请求参数与路径变量使用。
+     *
+     * @param registry 格式化器注册表
+     */
     @Override
     public void addFormatters(FormatterRegistry registry) {
         registry.addConverterFactory(new CaseInsensitiveEnumConverterFactory());

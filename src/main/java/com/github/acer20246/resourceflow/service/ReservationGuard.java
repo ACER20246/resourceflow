@@ -3,7 +3,6 @@ package com.github.acer20246.resourceflow.service;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -14,9 +13,11 @@ import java.util.List;
 /**
  * 预约链路的前置闸门。
  *
- * <p>职责只有一个：把「Redis 可能不可用」挡在业务代码之外。所有方法内部消化异常，
- * 以 DEGRADED 表示"闸门失效，请继续走数据库"。正确性始终由数据库约束保证，
- * 本类只影响性能与拦截率。</p>
+ * <p>承担三类 Redis 保护职责：
+ * 1) 时段已满状态缓存（{@code slot:full}）；
+ * 2) 短 TTL 排他抢占锁（{@code slot:claim}）；
+ * 3) 请求幂等键（{@code reservation:idempotent}）。
+ * 所有方法内部消化 Redis 异常并按 Fail-Open 降级放行，最终正确性始终由数据库约束保证。</p>
  */
 @Slf4j
 @Component
@@ -26,47 +27,53 @@ public class ReservationGuard {
     private static final String IDEM_PROCESSING = "PROCESSING:";
     /** 幂等键：已完成标记，后接 reservationId。 */
     private static final String IDEM_DONE = "DONE:";
+    /** 时段已满缓存占位值。 */
+    private static final String SLOT_FULL_VALUE = "1";
+
     private final StringRedisTemplate redis;
-    private final DefaultRedisScript<Long> occupyScript;
-    private final DefaultRedisScript<Long> releaseScript;
+    private final DefaultRedisScript<Long> compareAndDeleteScript;
+
     @Value("${resourceflow.reservation.redis.enabled:true}")
     private boolean enabled;
-    /**幂等键，覆盖当天重试窗口*/
+    /** 幂等键（DONE）过期时间（秒），覆盖当天重试窗口。 */
     @Value("${resourceflow.reservation.redis.idempotent-ttl-seconds:86400}")
-    private Long idempotentTtlSeconds;
-    @Value("${resourceflow.reservation.redis.slot-ttl-seconds:60}")
-    private int slotTtlSeconds;
+    private long idempotentTtlSeconds;
+    /** 短 TTL 排他抢占锁过期时间（秒）。 */
+    @Value("${resourceflow.reservation.redis.claim-ttl-seconds:10}")
+    private long claimTtlSeconds;
+    /** 时段已满缓存过期时间（秒）。 */
+    @Value("${resourceflow.reservation.redis.full-ttl-seconds:300}")
+    private long fullTtlSeconds;
+    /** 幂等键处理中（PROCESSING）的过期时间，单位秒。 */
     @Value("${resourceflow.reservation.redis.processing-ttl-seconds:60}")
     private long processingTtlSeconds;
 
-
-    public ReservationGuard(StringRedisTemplate redis, @Qualifier("slotOccupyScript") DefaultRedisScript<Long> occupyScript, @Qualifier("slotReleaseScript") DefaultRedisScript<Long> releaseScript) {
+    public ReservationGuard(StringRedisTemplate redis, @Qualifier("slotScript") DefaultRedisScript<Long> compareAndDeleteScript) {
         this.redis = redis;
-        this.occupyScript = occupyScript;
-        this.releaseScript = releaseScript;
+        this.compareAndDeleteScript = compareAndDeleteScript;
     }
 
     /**
-     * 预订占用结果
+     * 时段排他抢占结果。
      */
-    public enum OccupyResult {
-        OK,     // 成功
-        ALREADY_OCCUPIED, // 已被占用
-        FULL,   // 已满
-        DEGRADED    // Redis 异常，降级处理
+    public enum ClaimResult {
+        ACQUIRED,   // 成功抢占
+        BUSY,       // 已被其他请求抢占
+        DEGRADED    // Redis 异常或关闭，降级放行
     }
+
     /**
-     * 幂等状态
+     * 幂等状态。
      */
     public enum IdemState {
-        ACQUIRED,   //成功
-        IN_PROGRESS,    //处理中
-        DONE,   //已经处理
-        DEGRADED    //降级，异常
+        ACQUIRED,       // 成功获取处理权
+        IN_PROGRESS,    // 同一请求正在处理中
+        DONE,           // 已完成处理
+        DEGRADED        // Redis 异常或关闭，降级放行
     }
 
     /**
-     * 幂等结果
+     * 幂等结果。
      */
     public record IdemOutcome(IdemState state, Long reservationId) {
         static IdemOutcome acquired()    { return new IdemOutcome(IdemState.ACQUIRED, null); }
@@ -74,126 +81,217 @@ public class ReservationGuard {
         static IdemOutcome degraded()    { return new IdemOutcome(IdemState.DEGRADED, null); }
         static IdemOutcome done(Long id) { return new IdemOutcome(IdemState.DONE, id); }
     }
-    /** owner token 统一由 userId:requestId 构成，避免不同用户撞同一个占位标记。 */
-    public static String token(Long userId,String requestId){
+
+    /**
+     * 生成持有者令牌。
+     *
+     * <p>令牌统一由 {@code userId:requestId} 组成，避免不同用户使用相同 requestId 时互相覆盖占位标记。</p>
+     *
+     * @param userId    用户 ID
+     * @param requestId 请求幂等 ID
+     * @return 持有者令牌
+     */
+    public static String token(Long userId, String requestId) {
         return userId + ":" + requestId;
     }
 
     /**
-     * 尝试获取幂等锁
+     * 检查时段是否已满。
+     *
+     * @param fullKey 时段已满缓存 key（{@code slot:full:{slotId}}）
+     * @return true 表示已满，false 表示未命中、参数无效或 Redis 异常
      */
-    public IdemOutcome tryAcquire(String key,String token){
-        if(!enabled) {
+    public boolean isSlotFull(String fullKey) {
+        if (!enabled || isBlank(fullKey)) {
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(redis.hasKey(fullKey));
+        } catch (RuntimeException e) {
+            log.warn("检查时段已满缓存异常，降级放行: key={}, error={}", fullKey, e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * 标记时段已满，设置过期时间避免缓存永久残留。
+     *
+     * @param fullKey 时段已满缓存 key（{@code slot:full:{slotId}}）
+     */
+    public void markSlotFull(String fullKey) {
+        if (!enabled || isBlank(fullKey) || fullTtlSeconds <= 0) {
+            return;
+        }
+        try {
+            redis.opsForValue().set(fullKey, SLOT_FULL_VALUE, Duration.ofSeconds(fullTtlSeconds));
+            log.info("时段已满标记已写入: key={}, ttl={}s", fullKey, fullTtlSeconds);
+        } catch (RuntimeException e) {
+            log.warn("写入时段已满标记异常: key={}, error={}", fullKey, e.toString());
+        }
+    }
+
+    /**
+     * 清除时段已满标记，用于取消且无候补递补或管理员恢复时段可用时。
+     *
+     * @param fullKey 时段已满缓存 key（{@code slot:full:{slotId}}）
+     */
+    public void evictSlotFull(String fullKey) {
+        if (!enabled || isBlank(fullKey)) {
+            return;
+        }
+        try {
+            redis.delete(fullKey);
+            log.info("时段已满标记已清除: key={}", fullKey);
+        } catch (RuntimeException e) {
+            log.warn("清除时段已满标记异常: key={}, error={}", fullKey, e.toString());
+        }
+    }
+
+    /**
+     * 尝试获取幂等处理权。
+     *
+     * <p>成功时写入 {@code PROCESSING:token} 并返回 ACQUIRED；已有相同请求在处理返回 IN_PROGRESS；
+     * 已处理完成（值为 {@code DONE:reservationId}）返回 DONE。Redis 关闭或异常时降级为 DEGRADED 放行，
+     * 由数据库唯一约束兜底。</p>
+     *
+     * @param idemKey 幂等键
+     * @param token   持有者令牌，通常由 {@link #token(Long, String)} 生成
+     * @return 幂等判定结果
+     */
+    public IdemOutcome tryAcquire(String idemKey, String token) {
+        if (!enabled || isBlank(idemKey) || isBlank(token) || processingTtlSeconds <= 0) {
             return IdemOutcome.degraded();
         }
         String holdValue = IDEM_PROCESSING + token;
         Duration ttl = Duration.ofSeconds(processingTtlSeconds);
-        try{
-            if(Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key,holdValue,ttl))){
+        try {
+            Boolean acquired = redis.opsForValue().setIfAbsent(idemKey, holdValue, ttl);
+            if (Boolean.TRUE.equals(acquired)) {
                 return IdemOutcome.acquired();
             }
-            String existing = redis.opsForValue().get(key);
-            if(existing==null){
-                return Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key,holdValue,ttl))
-                        ? IdemOutcome.acquired()
-                        : IdemOutcome.inProgress();
+            if (acquired == null) {
+                log.warn("幂等键 setIfAbsent 返回 null，降级放行: key={}", idemKey);
+                return IdemOutcome.degraded();
             }
-            if(existing.startsWith(IDEM_DONE)){
-                log.info("幂等键 {} 已标记为 DONE", key);
+            String existing = redis.opsForValue().get(idemKey);
+            if (existing == null) {
+                Boolean retried = redis.opsForValue().setIfAbsent(idemKey, holdValue, ttl);
+                if (Boolean.TRUE.equals(retried)) {
+                    return IdemOutcome.acquired();
+                }
+                if (retried == null) {
+                    log.warn("幂等键重试 setIfAbsent 返回 null，降级放行: key={}", idemKey);
+                    return IdemOutcome.degraded();
+                }
+                return IdemOutcome.inProgress();
+            }
+            if (existing.startsWith(IDEM_DONE)) {
                 Long reservationId = parseReservationId(existing);
-                if(reservationId!=null){
+                if (reservationId != null) {
+                    log.info("幂等键 {} 已标记为 DONE", idemKey);
                     return IdemOutcome.done(reservationId);
                 }
+                log.warn("幂等键 {} DONE 值损坏，降级放行: value={}", idemKey, existing);
+                return IdemOutcome.degraded();
             }
             return IdemOutcome.inProgress();
-        }catch (RuntimeException e) {
-            log.error("幂等键 {} 处理时发生异常：{}", key,e.toString());
+        } catch (RuntimeException e) {
+            log.error("幂等键 {} 处理时发生异常：{}", idemKey, e.toString());
             return IdemOutcome.degraded();
         }
     }
 
     /**
-     * 尝试占用资源
+     * 尝试获取时段短 TTL 排他抢占锁，用于削峰，不承担最终正确性。
+     *
+     * @param claimKey 抢占锁键
+     * @param token    持有者令牌
+     * @return ACQUIRED 表示抢到；BUSY 表示已被其他请求占用；DEGRADED 表示 Redis 不可用已降级放行
      */
-    public OccupyResult tryOccupy(String key,int capacity, String token) {
-        if(!enabled) {
-            return OccupyResult.DEGRADED;
-        }
-        if(capacity <= 0) {
-            log.warn("容量参数 capacity 必须大于 0，当前值为 {}", capacity);
-            return OccupyResult.FULL;
+    public ClaimResult tryClaim(String claimKey, String token) {
+        if (!enabled || isBlank(claimKey) || isBlank(token) || claimTtlSeconds <= 0) {
+            return ClaimResult.DEGRADED;
         }
         try {
-            Long result = redis.execute(occupyScript, List.of(key), String.valueOf(capacity), token, String.valueOf(slotTtlSeconds));
-            if (result == null) {
-                log.error("Redis 脚本执行返回 null，可能是 Redis 异常");
-                return OccupyResult.DEGRADED;
+            Boolean ok = redis.opsForValue().setIfAbsent(claimKey, token, Duration.ofSeconds(claimTtlSeconds));
+            if (Boolean.TRUE.equals(ok)) {
+                return ClaimResult.ACQUIRED;
             }
-            switch (result.intValue()) {
-                case 0 -> {
-                    return OccupyResult.OK;
-                }
-                case 1 -> {
-                    return OccupyResult.FULL;
-                }
-                case 2 -> {
-                    return OccupyResult.ALREADY_OCCUPIED;
-                }
-                default -> {
-                    log.error("Redis 脚本返回未知结果：{}", result);
-                    return OccupyResult.DEGRADED;
-                }
+            if (ok == null) {
+                log.warn("排他锁 setIfAbsent 返回 null，降级放行: claimKey={}", claimKey);
+                return ClaimResult.DEGRADED;
             }
+            return ClaimResult.BUSY;
         } catch (RuntimeException e) {
-            log.error("Redis 脚本执行异常：{}", e.toString());
-            return OccupyResult.DEGRADED;
+            log.error("Redis 加锁异常 claimKey={}", claimKey, e);
+            return ClaimResult.DEGRADED;
         }
     }
 
-    public void release(String key, String token) {
-        if(!enabled) {
+    /**
+     * 通过 Lua 脚本原子比对持有者令牌后释放排他抢占锁，避免误删他人持有的锁。
+     *
+     * @param claimKey 抢占锁键
+     * @param token    当前持有者令牌
+     */
+    public void releaseClaim(String claimKey, String token) {
+        if (!enabled || isBlank(claimKey) || isBlank(token)) {
             return;
         }
         try {
-            Long result = redis.execute(releaseScript, List.of(key), token);
-            if (result == null|| result == 0L) {
-                log.error("占位不存在或不是持有者，无法释放：key={}, token={}", key, token);
+            Long result = redis.execute(compareAndDeleteScript, List.of(claimKey), token);
+            if (result == null || result == 0L) {
+                log.warn("排他锁不存在或已不是持有者，无需释放: key={}, token={}", claimKey, token);
             }
         } catch (RuntimeException e) {
-            log.error("释放占位时发生异常：key={}, token={}, error={}", key, token, e.toString());
+            log.error("释放排他锁时发生异常: key={}, token={}, error={}", claimKey, token, e.toString());
         }
     }
+
     /**
-     * 标记幂等键为已完成,幂等键的值将被设置为 DONE:reservationId，并设置过期时间为 idempotentTtlSeconds。
-     * @param key 幂等键
+     * 标记幂等键为已完成，值设置为 {@code DONE:reservationId}，过期时间为 {@code idempotentTtlSeconds}。
+     *
+     * @param idemKey 幂等键
      * @param reservationId 预约 ID
      */
-    public void markDone(String key, Long reservationId) {
-        if(!enabled) {
+    public void markDone(String idemKey, Long reservationId) {
+        if (!enabled || isBlank(idemKey) || reservationId == null || idempotentTtlSeconds <= 0) {
             return;
         }
         String doneValue = IDEM_DONE + reservationId;
         Duration ttl = Duration.ofSeconds(idempotentTtlSeconds);
         try {
-            redis.opsForValue().set(key, doneValue, ttl);
-            log.info("幂等键 {} 已标记为 DONE，reservationId={}", key, reservationId);
+            redis.opsForValue().set(idemKey, doneValue, ttl);
+            log.info("幂等键 {} 已标记为 DONE，reservationId={}", idemKey, reservationId);
         } catch (RuntimeException e) {
-            log.error("标记幂等键 {} 为 DONE 时发生异常：{}", key, e.toString());
+            log.error("标记幂等键 {} 为 DONE 时发生异常：{}", idemKey, e.toString());
         }
     }
-    public void clear(String key, String token) {
-        if(!enabled) {
+
+    /**
+     * 通过 Lua 脚本原子比对处理中令牌后清除幂等键，处理失败时用于允许同一请求重试。
+     *
+     * @param idemKey 幂等键
+     * @param token   当前持有者令牌
+     */
+    public void clear(String idemKey, String token) {
+        if (!enabled || isBlank(idemKey) || isBlank(token)) {
             return;
         }
         try {
-            if((IDEM_PROCESSING+token).equals(redis.opsForValue().get(key))) {
-                redis.delete(key);
-                log.info("幂等键 {} 已清理", key);
+            Long result = redis.execute(compareAndDeleteScript, List.of(idemKey), IDEM_PROCESSING + token);
+            if (result == null || result == 0L) {
+                log.warn("处理中幂等键不存在或已不是持有者，无需清理: key={}, token={}", idemKey, token);
             }
         } catch (RuntimeException e) {
-            log.error("清理幂等键 {} 时发生异常：{}", key, e.toString());
+            log.error("清理幂等键 {} 时发生异常：{}", idemKey, e.toString());
         }
     }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     private static Long parseReservationId(String value) {
         try {
             return Long.parseLong(value.substring(IDEM_DONE.length()));

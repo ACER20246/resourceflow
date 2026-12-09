@@ -1,6 +1,9 @@
 package com.github.acer20246.resourceflow.service;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.entity.Category;
@@ -104,7 +107,7 @@ class ReservationTxServiceTest {
     void loadBookableSlotRejectsDisabledResource() {
         ResourceSlot slot = bookableSlot();
         Resource disabled = enabledResource();
-        disabled.setStatus("DISABLED");
+        disabled.setStatus(Status.DISABLED);
         when(resourceSlotMapper.selectById(SLOT_ID)).thenReturn(slot);
         when(resourceMapper.selectById(RESOURCE_ID)).thenReturn(disabled);
 
@@ -118,7 +121,7 @@ class ReservationTxServiceTest {
     void loadBookableSlotRejectsDisabledCategory() {
         ResourceSlot slot = bookableSlot();
         Category disabledCategory = enabledCategory();
-        disabledCategory.setStatus("DISABLED");
+        disabledCategory.setStatus(Status.DISABLED);
         when(resourceSlotMapper.selectById(SLOT_ID)).thenReturn(slot);
         when(resourceMapper.selectById(RESOURCE_ID)).thenReturn(enabledResource());
         when(categoryMapper.selectById(CATEGORY_ID)).thenReturn(disabledCategory);
@@ -144,7 +147,7 @@ class ReservationTxServiceTest {
     void validateWaitlistSlotRejectsStartedSlot() {
         ResourceSlot started = bookableSlot();
         started.setSlotDate(LocalDate.now().minusDays(1));
-        started.setStatus("FULL");
+        started.setStatus(ResourceSlotStatus.FULL);
         started.setReservedCount(1);
         when(resourceMapper.selectById(RESOURCE_ID)).thenReturn(enabledResource());
         when(categoryMapper.selectById(CATEGORY_ID)).thenReturn(enabledCategory());
@@ -158,7 +161,7 @@ class ReservationTxServiceTest {
     @DisplayName("加入候补：资源启用且时段未来、确实已满时通过")
     void validateWaitlistSlotAcceptsFullFutureSlot() {
         ResourceSlot full = bookableSlot();
-        full.setStatus("FULL");
+        full.setStatus(ResourceSlotStatus.FULL);
         full.setReservedCount(1);
         when(resourceMapper.selectById(RESOURCE_ID)).thenReturn(enabledResource());
         when(categoryMapper.selectById(CATEGORY_ID)).thenReturn(enabledCategory());
@@ -180,7 +183,7 @@ class ReservationTxServiceTest {
         reservation.setUserId(USER_ID);
         reservation.setSlotId(slotId);
         reservation.setRequestId("req-tx-idempotent");
-        reservation.setStatus("CONFIRMED");
+        reservation.setStatus(ReservationStatus.CONFIRMED);
         return reservation;
     }
 
@@ -193,7 +196,7 @@ class ReservationTxServiceTest {
         slot.setEndTime(LocalTime.of(10, 0));
         slot.setBookingCapacity(1);
         slot.setReservedCount(0);
-        slot.setStatus("AVAILABLE");
+        slot.setStatus(ResourceSlotStatus.AVAILABLE);
         return slot;
     }
 
@@ -202,7 +205,7 @@ class ReservationTxServiceTest {
         resource.setResourceId(RESOURCE_ID);
         resource.setCategoryId(CATEGORY_ID);
         resource.setName("A101 研修室");
-        resource.setStatus("ENABLED");
+        resource.setStatus(Status.ENABLED);
         return resource;
     }
 
@@ -210,7 +213,7 @@ class ReservationTxServiceTest {
         Category category = new Category();
         category.setCategoryId(CATEGORY_ID);
         category.setName("小型研讨室");
-        category.setStatus("ENABLED");
+        category.setStatus(Status.ENABLED);
         return category;
     }
 

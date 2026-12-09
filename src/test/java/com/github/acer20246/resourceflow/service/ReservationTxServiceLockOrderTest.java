@@ -1,5 +1,7 @@
 package com.github.acer20246.resourceflow.service;
 
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
+import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.entity.Category;
 import com.github.acer20246.resourceflow.entity.Reservation;
@@ -99,11 +101,11 @@ class ReservationTxServiceLockOrderTest {
                 new com.github.acer20246.resourceflow.entity.Resource();
         resource.setResourceId(1L);
         resource.setCategoryId(1L);
-        resource.setStatus("ENABLED");
+        resource.setStatus(Status.ENABLED);
         when(resourceMapper.selectById(1L)).thenReturn(resource);
         Category category = new Category();
         category.setCategoryId(1L);
-        category.setStatus("ENABLED");
+        category.setStatus(Status.ENABLED);
         when(categoryMapper.selectById(1L)).thenReturn(category);
         when(userMapper.lockById(USER_ID)).thenReturn(enabledUser());
         when(reservationMapper.selectUserOverlaps(any(), any(), any(), any(), any(), any())).thenReturn(null);
@@ -120,7 +122,7 @@ class ReservationTxServiceLockOrderTest {
         slot.setEndTime(LocalTime.of(10, 0));
         slot.setBookingCapacity(10);
         slot.setReservedCount(0);
-        slot.setStatus("AVAILABLE");
+        slot.setStatus(ResourceSlotStatus.AVAILABLE);
         return slot;
     }
 

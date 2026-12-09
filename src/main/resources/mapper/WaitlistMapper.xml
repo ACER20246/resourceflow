@@ -9,6 +9,46 @@
         order by queue_no, created_at asc
         limit 1 FOR UPDATE
     </select>
+    <!--    查询指定时间段的第一个等待中的候补条目-->
+    <select id="getWaitList" resultType="com.github.acer20246.resourceflow.vo.WaitListDetailVO">
+        SELECT w.*, s.resource_id, s.slot_date, s.start_time, s.end_time, res.name AS resource_name,
+               u.student_number AS student_number, u.username AS username
+        FROM waitlist w
+        JOIN resource_slot s ON w.slot_id = s.slot_id
+        LEFT JOIN resource res ON s.resource_id = res.resource_id
+        LEFT JOIN `user` u ON u.user_id = w.user_id
+        <where>
+            <if test="userId != null">
+                AND w.user_id = #{userId}
+            </if>
+            <if test="studentNumber != null and studentNumber != ''">
+                AND u.student_number = #{studentNumber}
+            </if>
+            <if test="status != null">
+                AND w.status = #{status}
+            </if>
+            <if test="resourceName != null and resourceName != ''">
+                AND res.name LIKE CONCAT('%', #{resourceName}, '%') ESCAPE '!'
+            </if>
+            <if test="from != null">
+                AND w.created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+                AND w.created_at &lt; #{to}
+            </if>
+        </where>
+        ORDER BY w.created_at DESC, w.waitlist_id DESC
+    </select>
+
+    <select id="getWaitlistDetails" resultType="com.github.acer20246.resourceflow.vo.WaitListDetailVO">
+        SELECT w.*, s.resource_id, s.slot_date, s.start_time, s.end_time, res.name AS resource_name,
+               u.student_number AS student_number, u.username AS username
+        FROM waitlist w
+        JOIN resource_slot s ON w.slot_id = s.slot_id
+        LEFT JOIN resource res ON s.resource_id = res.resource_id
+        LEFT JOIN `user` u ON u.user_id = w.user_id
+        WHERE w.waitlist_id = #{waitlistId}
+    </select>
 
     <!--
       状态变更一律用条件更新：WHERE 中带上当前状态，影响行数为 0 即表示已被并发修改。
@@ -22,7 +62,9 @@
             cancelled_at = #{now},
             updated_at  = #{now}
         WHERE waitlist_id = #{waitlistId}
-          AND user_id = #{userId}
+          <if test="userId != null">
+              AND user_id = #{userId}
+          </if>
           AND status = 'WAITING'
     </update>
 

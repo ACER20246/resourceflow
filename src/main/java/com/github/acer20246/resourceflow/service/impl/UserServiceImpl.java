@@ -1,4 +1,4 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -6,7 +6,6 @@ import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
-import com.github.acer20246.resourceflow.common.filter.JwtAuthenticationFilter;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.dto.UserDTO;
 import com.github.acer20246.resourceflow.dto.UserPageQueryDTO;
@@ -17,23 +16,26 @@ import com.github.acer20246.resourceflow.vo.UserVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * 用户服务实现。
+ *
+ * <p>状态、角色变更与停用都在事务内完成；禁用、改角色和停用会递增令牌版本，
+ * 使该用户已签发的 JWT 立即失效。</p>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
     private final UserMapper userMapper;
-    private final StringRedisTemplate redis;
 
     @Override
     public UserVO findByUserId(Long userId) {
@@ -63,7 +65,6 @@ public class UserServiceImpl implements UserService {
         if(rows==0){
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        evictAuthCacheAfterCommit(userId);
         log.info("用户状态修改成功: userId={}, status={}", userId, status);
     }
 
@@ -75,7 +76,8 @@ public class UserServiceImpl implements UserService {
         Page<User> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
         wrapper.like(queryDTO.getUsername() != null && !queryDTO.getUsername().isBlank(), User::getUsername, queryDTO.getUsername())
-                .eq(queryDTO.getStudentNumber() != null && !queryDTO.getStudentNumber().isBlank(), User::getStudentNumber, queryDTO.getStudentNumber());
+                .eq(queryDTO.getStudentNumber() != null && !queryDTO.getStudentNumber().isBlank(), User::getStudentNumber, queryDTO.getStudentNumber())
+                .eq(queryDTO.getStatus() != null, User::getStatus, queryDTO.getStatus());
         userMapper.selectPage(page, wrapper);
         List<UserVO> records = page.getRecords().stream()
                 .map(this::convertToUserVO)
@@ -86,7 +88,7 @@ public class UserServiceImpl implements UserService {
     private UserVO convertToUserVO(User user) {
         UserVO userVO = new UserVO();
         BeanUtils.copyProperties(user, userVO);
-        userVO.setStatus(user.getStatus() == null ? null : user.getStatus().name());
+        userVO.setStatus(user.getStatus() == null ? null : user.getStatus());
         return userVO;
     }
 
@@ -98,11 +100,15 @@ public class UserServiceImpl implements UserService {
         BeanUtils.copyProperties(userDTO,user);
         user.setUserId(userId);
         user.setUpdatedAt(LocalDateTime.now());
-        int rows = userMapper.updateById(user);
-        if(rows==0){
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        try {
+            int rows = userMapper.updateById(user);
+            if (rows == 0) {
+                throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+            }
+            return true;
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("用户名、学号、手机号或邮箱已被使用", ErrorCode.AUTH_USERNAME_EXISTS, e);
         }
-        return true;
     }
 
     @Override
@@ -114,13 +120,12 @@ public class UserServiceImpl implements UserService {
         }
         User user = new User();
         user.setUserId(userId);
-        user.setRole(role.name());
+        user.setRole(role);
         userMapper.bumpTokenVersion(userId);
         int rows = userMapper.updateById(user);
         if(rows==0){
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        evictAuthCacheAfterCommit(userId);
         return true;
     }
 
@@ -137,28 +142,7 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
         userMapper.bumpTokenVersion(userId);
-        evictAuthCacheAfterCommit(userId);
         return true;
     }
 
-    // 3. 新增私有方法（事务提交后再删缓存，兼容无事务单测，Redis 异常不影响主流程）
-    private void evictAuthCacheAfterCommit(Long userId) {
-        Runnable evict = () -> {
-            try {
-                redis.delete(JwtAuthenticationFilter.AUTH_CACHE_PREFIX + userId);
-            } catch (RuntimeException e) {
-                log.warn("清理用户鉴权缓存失败: userId={}, error={}", userId, e.toString());
-            }
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    evict.run();
-                }
-            });
-        } else {
-            evict.run();
-        }
-    }
 }

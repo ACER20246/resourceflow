@@ -77,6 +77,8 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 }
 ```
 
+请求 DTO 的字段约束由 Bean Validation 声明；校验失败返回 `400 COMMON_0001`，`message` 为首个字段错误提示。
+
 ## 二、认证
 
 ### 2.1 注册
@@ -141,8 +143,7 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 
 可能错误：
 
-- `404 USER_1101`：用户不存在
-- `401 AUTH_1001`：用户名或密码错误
+- `401 AUTH_1001`：用户不存在或密码错误（统一提示，避免枚举用户名）
 - `403 AUTH_1002`：用户已被禁用
 
 种子数据中的账号密码统一为 `123456`，例如 `admin / 123456`、`lisi / 123456`。
@@ -248,15 +249,13 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 }
 ```
 
-> `categoryName` 当前实现没有填充，恒为 `null`。
+> `categoryName` 由 `category` 表关联查询填充；分类不存在时为 `null`。
 
 ### 4.2 资源详情
 
 `GET /api/resources/{resourceId}`
 
-响应 `data` 为资源对象，字段同资源列表。
-
-> 当前实现对不存在的资源没有做空值判断，可能返回 `500 COMMON_0009`。
+响应 `data` 为资源对象，字段同资源列表。资源不存在返回 `404 RESOURCE_2101`；资源存在但分类已不存在时，`categoryName` 为 `null`。
 
 ### 4.3 新增资源（管理员）
 
@@ -286,11 +285,13 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 
 `DELETE /api/admin/resources/{resourceId}`
 
-响应 `data` 为 `null`。资源不存在返回 `404 RESOURCE_2101`。
+响应 `data` 为 `null`。资源不存在返回 `404 RESOURCE_2101`。当前删除是逻辑停用，保留历史预约关联。
 
-> 当前没有“启用/停用资源”接口。
+启用/停用使用 `PATCH /api/admin/resources/{resourceId}/status?status=ENABLED`，状态支持 `ENABLED` / `DISABLED`。
 
 ## 五、时间段
+
+> `bookingCapacity` 为**兼容未来多座区扩展的预留字段**。当前业务边界为“单时段排他独占”，全链路固定为 `1`；新增时段时传其他值返回 `400 COMMON_0001`，不传则按 `1` 处理。
 
 ### 5.1 分页查询时间段
 
@@ -541,43 +542,39 @@ CONFIRMED -> EXPIRED
 | `page` | int | 否 | 1 | 页码 |
 | `pageSize` | int | 否 | 10 | 每页条数 |
 
-响应 `data` 为 `PageResult<WaitlistVO>`，记录字段：
-
-```json
-{
-  "waitlistId": 9,
-  "slotId": 5,
-  "status": "WAITING",
-  "queueNo": 1
-}
-```
-
-### 7.3 查询候补详情
-
-`GET /api/waitlists/{waitlistId}`
-
-仅候补记录所属用户可以查询。
-
-响应 `data`：
+响应 `data` 为 `PageResult<WaitListDetailVO>`，记录字段：
 
 ```json
 {
   "waitlistId": 9,
   "userId": 3,
+  "studentNumber": "2023010102",
+  "username": "wangfang",
   "slotId": 5,
-  "requestId": "req-wl-20261101-u3-01",
-  "activeKey": "3:5",
+  "slotDate": "2026-11-01",
+  "startTime": "14:00:00",
+  "endTime": "15:30:00",
   "resourceId": 1,
+  "resourceName": "A101 小型研讨室",
+  "requestId": "req-wl-20261101-u3-01",
   "queueNo": 1,
   "status": "WAITING",
   "createdAt": "2026-10-31T10:01:00",
   "promotedAt": null,
-  "updatedAt": "2026-10-31T10:01:00",
-  "cancelledAt": null
+  "cancelledAt": null,
+  "updatedAt": "2026-10-31T10:01:00"
 }
 ```
 
-> `activeKey` 是内部唯一键，当前会直接返回给客户端。
+分页参数由 Bean Validation 校验：`page >= 1`，`pageSize` 取值 `1 ~ 100`，越界返回 `400 COMMON_0001`。
+
+### 7.3 查询候补详情
+
+`GET /api/waitlists/{waitlistId}`
+
+仅候补记录所属用户可以查询；记录不存在或不属于当前用户时统一返回 `404 WAITLIST_4001`，不泄露记录是否存在。
+
+响应 `data` 字段同 7.2 的单条记录。
 
 ### 7.4 取消候补
 
@@ -585,7 +582,7 @@ CONFIRMED -> EXPIRED
 
 无请求体。只有 `WAITING` 状态可以取消。
 
-响应 `data` 为 `null`。
+响应 `data` 为 `null`。记录不存在、不属于当前用户或状态已变化时返回 `404 WAITLIST_4001` / `409 WAITLIST_4004`。
 
 ### 7.5 候补状态机
 
@@ -646,7 +643,7 @@ WAITING -> EXPIRED
 
 响应 `data` 为 `true`。
 
-> 当前实现为物理删除，不是逻辑停用。
+> 当前实现为逻辑停用（`DISABLED`），并递增 `token_version` 使旧令牌失效。
 
 ## 九、管理员接口
 
@@ -654,20 +651,9 @@ WAITING -> EXPIRED
 
 `GET /api/admin/users`
 
-> 当前实现使用 `@RequestBody UserPageQueryDTO` 接收 GET 请求体，属于非常规用法。
+查询参数：`username`（模糊匹配）、`studentNumber`（精确匹配）、`status`（`ENABLED` / `DISABLED`）、`page`（默认 1）、`pageSize`（默认 10，最大 100）。
 
-请求体：
-
-```json
-{
-  "username": "lisi",
-  "studentNumber": "2023010101",
-  "pageNum": 1,
-  "pageSize": 10
-}
-```
-
-`username` 模糊匹配，`studentNumber` 精确匹配。响应 `data` 为 `PageResult<UserVO>`。
+响应 `data` 为 `PageResult<UserVO>`。
 
 ### 9.2 查询用户详情
 
@@ -718,23 +704,31 @@ WAITING -> EXPIRED
 
 `POST /api/admin/reservations/{reservationId}/cancel`
 
-请求体可选：
-
-```json
-{
-  "reason": "临时有事"
-}
-```
-
-> `reason` 当前不会落库。
-
-响应 `data` 为 `ReservationVO`。
+无请求体；当前不支持取消原因持久化。响应 `data` 为 `ReservationVO`。
 
 ### 9.8 代签到
 
 `PATCH /api/admin/reservations/{reservationId}/check-in`
 
 响应 `data` 为 `true`。
+
+### 9.9 管理员分页查询预约
+
+`GET /api/admin/reservations`
+
+查询参数支持 `status`、`studentNumber`、`resourceName`、`startDate`、`endDate`、`page`、`pageSize`。日期按预约创建时间过滤，`resourceName` 为模糊匹配。
+
+### 9.10 管理员分页查询候补
+
+`GET /api/admin/waitlists`
+
+查询参数支持 `status`、`studentNumber`、`resourceName`、`startDate`、`endDate`、`page`、`pageSize`。日期按加入候补时间过滤。
+
+### 9.11 管理员取消候补
+
+`PATCH /api/admin/waitlists/{waitlistId}/cancel`
+
+仅 `WAITING` 可取消；成功后将状态置为 `CANCELLED` 并清空 `active_key`，响应 `data` 为 `null`。记录不存在返回 `404 WAITLIST_4001`，状态已变化返回 `409 WAITLIST_4004`。
 
 ## 十、数据模型
 
@@ -796,6 +790,7 @@ WAITING -> EXPIRED
 | `RESERVATION_3005` | 409 | 该时段与已有预约冲突 |
 | `RESERVATION_3006` | 409 | 当前预约状态不允许该操作 |
 | `RESERVATION_3007` | 409 | 预约状态已被并发修改，请刷新后重试 |
+| `RESERVATION_3008` | 409 | 请求正在处理中，请稍后重试 |
 | `RESERVATION_3009` | 409 | requestId 已用于其他预约请求 |
 | `WAITLIST_4001` | 404 | 候补记录不存在 |
 | `WAITLIST_4002` | 409 | 你已在该时段的候补队列中 |
@@ -805,18 +800,19 @@ WAITING -> EXPIRED
 
 ## 十二、尚未实现的接口
 
-以下能力在旧版文档中出现，但当前代码没有对应接口：
+以下能力当前没有对应接口或持久化实现：
 
-- 管理员分页查询预约
-- 管理员查询候补队列
-- 管理员查询时段预约/候补汇总
-- 启用/停用资源
+- 管理员查询时段预约/候补汇总报表
 - 取消预约响应中的 `promotedReservationId`
-- 候补过期清理的定时任务（`WaitlistService#expireWaitlists` 存在，但未挂 `@Scheduled`）
+- 取消原因与 `operation_log` 管理操作审计持久化
+- Token 刷新接口（前端模板保留的 refresh 调用不属于当前后端契约）
 
 ## 十三、定时任务
 
 | 任务 | 频率 | 行为 |
 |---|---|---|
-| `ReservationStatusTask#expiredNoShow` | 每 1 分钟（fixedDelay） | 将超过签到宽限期仍未签到的 `CONFIRMED` 预约置为 `EXPIRED`，清空 `active_key`、回补占用计数并将时段置为 `EXPIRED`；时段已开始，不再触发候补递补 |
-| `ReservationStatusTask#completeFinishedReservations` | 每 1 分钟（fixedDelay） | 将已签到且时间段已结束的 `CONFIRMED` 预约置为 `COMPLETED` |
+| `ReservationStatusTask#expiredNoShow` | 每 10 分钟（fixedDelay） | 将超过签到宽限期仍未签到的 `CONFIRMED` 预约置为 `EXPIRED`，清空 `active_key`、回补占用计数并将时段置为 `EXPIRED`；时段已开始，不再触发候补递补 |
+| `ReservationStatusTask#completeFinishedReservations` | 每 10 分钟（fixedDelay） | 将已签到且时间段已结束的 `CONFIRMED` 预约置为 `COMPLETED` |
+| `ResourceSlotTask#expiredSlots` | 每 10 分钟（fixedDelay） | 将已结束的 AVAILABLE/FULL 时段收敛为 EXPIRED |
+| `ResourceSlotTask#generateResourceSlots` | 每天 12:00 | 按配置模板为未来日期生成时段，唯一索引配合 INSERT IGNORE 防重复 |
+| `WaitlistTask#expiredWaitlists` | 每 10 分钟（fixedDelay） | 将已到时但仍在等待的候补置为 EXPIRED 并清空 active_key |

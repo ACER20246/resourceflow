@@ -1,6 +1,7 @@
-package com.github.acer20246.resourceflow.service.Impl;
+package com.github.acer20246.resourceflow.service.impl;
 
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
@@ -39,7 +40,7 @@ class ResourceSlotServiceImplTest {
         ResourceSlot slot = new ResourceSlot();
         slot.setSlotId(1L);
         slot.setResourceId(2L);
-        slot.setStatus(status);
+        slot.setStatus(ResourceSlotStatus.valueOf(status));
         slot.setReservedCount(reservedCount);
         slot.setBookingCapacity(capacity);
         slot.setVersion(version);
@@ -54,7 +55,7 @@ class ResourceSlotServiceImplTest {
 
         ResourceSlotVO vo = resourceSlotService.changeStatus(1L, Status.DISABLED);
 
-        assertThat(vo.getStatus()).isEqualTo("DISABLED");
+        assertThat(vo.getStatus()).isEqualTo(ResourceSlotStatus.DISABLED);
         assertThat(vo.getVersion()).isEqualTo(4);
         verify(resourceSlotMapper).updateStatusWithVersion(1L, "DISABLED", 3);
     }
@@ -64,11 +65,11 @@ class ResourceSlotServiceImplTest {
     void enableSlotRestoresValidStatus() {
         when(resourceSlotMapper.selectById(1L)).thenReturn(buildSlot("DISABLED", 0, 1, 0));
         when(resourceSlotMapper.updateStatusWithVersion(1L, "AVAILABLE", 0)).thenReturn(1);
-        assertThat(resourceSlotService.changeStatus(1L, Status.ENABLED).getStatus()).isEqualTo("AVAILABLE");
+        assertThat(resourceSlotService.changeStatus(1L, Status.ENABLED).getStatus()).isEqualTo(ResourceSlotStatus.AVAILABLE);
 
         when(resourceSlotMapper.selectById(2L)).thenReturn(buildSlot("DISABLED", 1, 1, 5));
         when(resourceSlotMapper.updateStatusWithVersion(2L, "FULL", 5)).thenReturn(1);
-        assertThat(resourceSlotService.changeStatus(2L, Status.ENABLED).getStatus()).isEqualTo("FULL");
+        assertThat(resourceSlotService.changeStatus(2L, Status.ENABLED).getStatus()).isEqualTo(ResourceSlotStatus.FULL);
     }
 
     @Test
@@ -90,7 +91,7 @@ class ResourceSlotServiceImplTest {
 
         ResourceSlotVO vo = resourceSlotService.changeStatus(1L, Status.DISABLED);
 
-        assertThat(vo.getStatus()).isEqualTo("DISABLED");
+        assertThat(vo.getStatus()).isEqualTo(ResourceSlotStatus.DISABLED);
         assertThat(vo.getVersion()).isEqualTo(2);
         verify(resourceSlotMapper, never()).updateStatusWithVersion(1L, "DISABLED", 2);
     }

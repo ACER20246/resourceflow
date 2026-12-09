@@ -21,6 +21,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+/**
+ * Spring Security 配置：采用无状态 JWT 认证，定义公开接口、管理员接口及统一的 401/403 响应。
+ */
 @Configuration
 @EnableWebSecurity
 @RequiredArgsConstructor
@@ -33,6 +36,13 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    /**
+     * 配置安全过滤器链：关闭会话与 CSRF，按路径授权，并在用户名密码过滤器之前执行 JWT 校验。
+     *
+     * @param http Spring Security 配置入口
+     * @return 构建完成的安全过滤器链
+     * @throws Exception 配置过程中出现错误
+     */
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
@@ -42,7 +52,7 @@ public class SecurityConfig {
                 .sessionManagement(session->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/**", "/api/categories/**", "/api/resources/**", "/swagger-ui/**", "/v3/api-docs/**","/webjars/**","/favicon.ico","/doc.html").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/categories/**", "/api/resources/**", "/swagger-ui/**", "/v3/api-docs/**","/webjars/**","/favicon.ico","/doc.html","/actuator/health").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
@@ -59,14 +69,22 @@ public class SecurityConfig {
     }
 
 
+    /**
+     * 处理未登录或令牌失效的请求，返回统一的 401 响应。
+     *
+     * @return 认证入口处理器
+     */
     @Bean
-    //处理未登录的异常
     public AuthenticationEntryPoint unauthorizedEntryPoint() {
         return (request, response, authException) -> writeError(response, ErrorCode.UNAUTHORIZED);
     }
 
+    /**
+     * 处理已登录但权限不足的请求，返回统一的 403 响应。
+     *
+     * @return 访问拒绝处理器
+     */
     @Bean
-    //处理无权限访问的异常
     public AccessDeniedHandler accessDeniedHandler() {
         return (request, response, accessDeniedException) -> writeError(response, ErrorCode.FORBIDDEN);
     }
