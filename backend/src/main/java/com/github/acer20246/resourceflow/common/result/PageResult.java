@@ -5,9 +5,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
- * 通用分页结果，用于返回当前页数据及分页信息。
+ * 通用分页响应结果。
  *
- * @param <T> 记录数据类型
+ * @param records 当前页的数据记录；没有数据时通常为空列表
+ * @param page 当前页码，从 1 开始
+ * @param pageSize 每页条数
+ * @param total 满足查询条件的总记录数
+ * @param <T> 分页记录类型
  */
 @Schema(description = "分页结果")
 public record PageResult<T>(

@@ -1,10 +1,10 @@
 package com.github.acer20246.resourceflow.controller.admin;
 
+import com.github.acer20246.resourceflow.common.annotation.AuditLog;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.common.utils.SecurityUtils;
 import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
-import com.github.acer20246.resourceflow.dto.ReservationCancelDTO;
 import com.github.acer20246.resourceflow.service.ReservationService;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,10 +17,10 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * 管理员预约管理接口。
+ * 管理员预约管理接口（{@code EXPIRED} 仅由系统超时自动收敛）。
  *
- * <p>基础路径 {@code /api/admin/reservations}，由 SecurityConfig 限制为 ADMIN 角色。
- * 管理员可查看全部预约、代签到、取消，并按状态机流转预约状态，非法流转返回 400。</p>
+ * <p>提供 {@code /api/admin/reservations} 下的全量预约查询、详情查看、状态流转、取消与代签到能力。
+ * 管理员可处理任意用户的预约，但手动状态流转仍受预约状态机和时段约束。</p>
  */
 @Validated
 @RestController
@@ -33,13 +33,17 @@ public class AdminReservationController {
     private final ReservationService reservationService;
 
     /**
-     * 按状态机修改预约状态。
+     * 按预约状态机修改指定预约状态。
      *
-     * @param reservationId 预约 ID
-     * @param status        目标状态
-     * @return 修改后的预约
+     * <p>手动流转仅支持 {@code CANCELLED} 和 {@code COMPLETED}；
+     * {@code EXPIRED} 由系统超时任务自动收敛。</p>
+     *
+     * @param reservationId 预约 ID，必须为正数
+     * @param status 目标预约状态
+     * @return 状态流转后的预约详情
      */
-    @Operation(summary = "修改预约状态", description = "按状态机流转，非法流转返回 400")
+    @Operation(summary = "修改预约状态", description = "仅支持手动流转为 CANCELLED 或 COMPLETED，EXPIRED 由系统超时定时收敛")
+    @AuditLog(module = "RESERVATION", operation = "CHANGE_STATUS", targetType = "RESERVATION", targetId = "#reservationId")
     @PatchMapping("/{reservationId}/status")
     public ReservationVO changeStatus(
             @PathVariable @Positive(message = "预约 ID 必须为正数") Long reservationId,
@@ -53,12 +57,13 @@ public class AdminReservationController {
     }
 
     /**
-     * 管理员取消指定预约。
+     * 管理员取消任意用户的预约，成功后回补名额并尝试递补候补用户。
      *
-     * @param reservationId 预约 ID
-     * @return 取消后的预约
+     * @param reservationId 预约 ID，必须为正数
+     * @return 取消后的预约详情
      */
     @Operation(summary = "管理员取消预约")
+    @AuditLog(module = "RESERVATION", operation = "CANCEL", targetType = "RESERVATION", targetId = "#reservationId")
     @PostMapping("/{reservationId}/cancel")
     public ReservationVO cancel(@PathVariable @Positive(message = "预约 ID 必须为正数") Long reservationId) {
         log.info("管理员取消预约: {}", reservationId);
@@ -69,12 +74,13 @@ public class AdminReservationController {
     }
 
     /**
-     * 管理员代替用户签到。
+     * 管理员为指定预约代签到。
      *
-     * @param reservationId 预约 ID
-     * @return 签到是否成功
+     * @param reservationId 预约 ID，必须为正数
+     * @return 签到成功返回 {@code true}
      */
     @Operation(summary = "管理员代签到预约")
+    @AuditLog(module = "RESERVATION", operation = "CHECK_IN", targetType = "RESERVATION", targetId = "#reservationId")
     @PatchMapping("/{reservationId}/check-in")
     public boolean checkIn(@PathVariable @Positive(message = "预约 ID 必须为正数") Long reservationId) {
         log.info("管理员签到预约: {}", reservationId);
@@ -85,10 +91,10 @@ public class AdminReservationController {
         );
     }
     /**
-     * 分页查询全部预约。
+     * 分页查询全部预约，并填充签到相关展示字段。
      *
-     * @param queryDTO 分页与过滤条件，可按状态、学号、创建时间区间筛选
-     * @return 预约分页结果
+     * @param queryDTO 分页、状态、资源名称、学号及日期范围筛选条件
+     * @return 预约详情分页结果
      */
     @Operation(summary = "管理员分页查询预约列表", description = "支持按状态、学号和创建时间区间过滤")
     @GetMapping
@@ -98,10 +104,10 @@ public class AdminReservationController {
     }
 
     /**
-     * 查询指定预约的详情。
+     * 管理员查询任意用户的预约详情。
      *
-     * @param reservationId 预约 ID
-     * @return 预约详情
+     * @param reservationId 预约 ID，必须为正数
+     * @return 预约详情，包含资源、时段和签到信息
      */
     @Operation(summary = "管理员查询预约详情")
     @GetMapping("/{reservationId}")

@@ -29,11 +29,7 @@ public class ResourceSlotDTO {
     /** 结束时间，必填，格式 HH:mm:ss，且必须晚于开始时间 */
     @NotNull(message = "结束时间不能为空")
     private LocalTime endTime;
-    /**
-     * 兼容未来多座区扩展的预留字段。
-     *
-     * <p>当前为单时段排他独占，固定为 1；缺省时按 1 处理，非 1 的入参会被拒绝。</p>
-     */
+    /** 预留字段：兼容未来多座区扩展，当前固定为 1。 */
     @Min(value = 1, message = "bookingCapacity 必须为 1")
     @Max(value = 1, message = "bookingCapacity 必须为 1")
     private Integer bookingCapacity;
@@ -41,7 +37,8 @@ public class ResourceSlotDTO {
     /**
      * 校验时间段区间是否合法。
      *
-     * @return 任一时间缺失或结束时间晚于开始时间时返回 true
+     * @return 任一边界为空或结束时间晚于开始时间时返回 {@code true}，否则返回 {@code false}；
+     *         边界为空的情况交由非空约束校验
      */
     @AssertTrue(message = "结束时间必须晚于开始时间")
     public boolean isTimeRangeValid() {

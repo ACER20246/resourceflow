@@ -9,95 +9,73 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
-/**
- * 预约时间段数据访问接口，对应 {@code resource_slot} 表。
- *
- * <p>每个时段记录某研修室在指定日期的一段可预约时间，通过 {@code reserved_count}
- * 与 {@code booking_capacity} 控制库存，是防止超卖的核心表。</p>
- */
+/** 预约时间段数据访问接口（{@code resource_slot} 表）。 */
 @Mapper
 public interface ResourceSlotMapper extends BaseMapper<ResourceSlot> {
 
     /**
-     * 原子占用一个名额。
+     * 原子占用一个名额，并在达到容量时将状态置为 FULL。
      *
-     * <p>仅当状态为 AVAILABLE/FULL 且剩余名额大于 0 时更新成功；只有影响行数为 1
-     * 才允许写入预约记录。这里把 status 的计算放在 reserved_count 之前，因为 MySQL
-     * 单表 UPDATE 按 SET 子句从左到右赋值，后面的表达式会读到已更新的值。</p>
+     * <p>SQL 的 SET 顺序先计算状态再递增已预约数；仅 AVAILABLE 或 FULL 且仍有剩余容量的时段可占用。</p>
      *
-     * @param slotId 时间段 ID
-     * @return 影响行数，0 表示名额已被抢完或时间段不可预约
+     * @param slotId 时段 ID
+     * @return 受影响行数；{@code 1} 表示占用成功，{@code 0} 表示时段不可预约或名额已满
      */
     int tryOccupy(@Param("slotId") Long slotId);
 
     /**
-     * 回补一个名额，用于预约取消。
+     * 回补一个名额，并将 FULL 状态同步恢复为 AVAILABLE；已预约数不会减为负数。
      *
-     * <p>已预约数减一（下限为 0），若原状态为 FULL 则恢复为 AVAILABLE；
-     * 时段本身已不可预约时不会重新开放。</p>
-     *
-     * @param slotId 时间段 ID
-     * @return 影响行数，0 表示时段不存在或已无名额可回补
+     * @param slotId 时段 ID
+     * @return 受影响行数；{@code 0} 表示时段不存在或已预约数为 {@code 0}
      */
     int release(@Param("slotId") Long slotId);
 
     /**
-     * 回补一个未签到预约的占用计数，并将已开始的时段置为 EXPIRED。
-     * 该路径不重新开放时段，也不触发候补递补。
+     * 为未签到过期预约回补占用计数，并将时段置为 EXPIRED，不重新开放预约。
      *
-     * @param slotId 时间段 ID
-     * @return 影响行数
+     * @param slotId 时段 ID
+     * @return 受影响行数；{@code 0} 表示时段不存在或已预约数为 {@code 0}
      */
     int releaseExpired(@Param("slotId") Long slotId);
 
     /**
-     * 按 ID 查询并锁定时段行。
+     * 排他锁定时段行（FOR UPDATE）。
      *
-     * <p>SQL 带 {@code FOR UPDATE}，需在事务中调用，用于需要先读后改的并发控制场景。</p>
-     *
-     * @param slotId 时间段 ID
-     * @return 时段记录；不存在时返回 null
+     * @param slotId 时段 ID
+     * @return 锁定的时段；不存在时返回 {@code null}
      */
     ResourceSlot selectByIdForUpdate(@Param("slotId") Long slotId);
 
     /**
-     * 基于版本号更新时段状态，用于启用/停用的并发控制。
+     * 基于版本号乐观锁更新时段状态，成功后将版本号加一。
      *
-     * <p>只有库中 version 与传入值一致时才会更新，并将 version 加一；
-     * 返回 0 表示期间已被其他请求修改，调用方应提示刷新后重试。</p>
-     *
-     * @param slotId  时间段 ID
-     * @param status  目标状态
-     * @param version 读取时的版本号
-     * @return 影响行数
+     * @param slotId 时段 ID
+     * @param status 目标状态
+     * @param version 更新前读取到的版本号
+     * @return 受影响行数；{@code 0} 表示时段不存在或版本号已变化
      */
     int updateStatusWithVersion(@Param("slotId") Long slotId,
                                 @Param("status") String status,
                                 @Param("version") Integer version);
 
     /**
-     * 分批将已结束的 AVAILABLE/FULL 时段状态收敛为 EXPIRED。
+     * 分批将已结束的 AVAILABLE 或 FULL 时段收敛为 EXPIRED，不覆盖 DISABLED 时段。
      *
-     * <p>判定条件为时段日期早于当前日期，或为当天且结束时间已到；不修改 reserved_count，
-     * 也不覆盖管理员手动设置的 DISABLED 状态。</p>
-     *
-     * @param today   当前日期
-     * @param nowTime 当前时刻
-     * @param limit   单批上限，避免长事务与大范围锁表
-     * @return 影响行数
+     * @param today 当前日期
+     * @param nowTime 当前时间；当日结束时间早于或等于该值的时段会被处理
+     * @param limit 本批最多处理的记录数
+     * @return 本次实际更新的时段数
      */
     int expireResourceSlots(@Param("today") LocalDate today,
                             @Param("nowTime") LocalTime nowTime,
                             @Param("limit") int limit);
 
     /**
-     * 批量插入时段。
+     * 批量幂等插入 AVAILABLE 时段（INSERT IGNORE），忽略与已有唯一键冲突的记录。
      *
-     * <p>使用 {@code INSERT IGNORE}：与唯一索引 {@code uk_resource_slot_time} 冲突的时段会被跳过，
-     * 因此可重复执行而不产生重复数据。</p>
-     *
-     * @param slots 待插入的时段列表，不能为空
-     * @return 实际插入的行数
+     * @param slots 待插入的时段列表
+     * @return 实际插入的记录数，不包含因冲突被忽略的记录
      */
     int batchInsert(@Param("slots") List<ResourceSlot> slots);
 }

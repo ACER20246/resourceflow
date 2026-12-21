@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.controller.admin;
 
+import com.github.acer20246.resourceflow.common.annotation.AuditLog;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.dto.CategoryDTO;
 import com.github.acer20246.resourceflow.service.CategoryService;
@@ -15,8 +16,7 @@ import org.springframework.web.bind.annotation.*;
 /**
  * 管理员分类维护接口。
  *
- * <p>基础路径 {@code /api/admin/categories}，由安全配置限制为 ADMIN 角色；
- * 用户端的分类查询由 {@code CategoryController} 提供。</p>
+ * <p>提供 {@code /api/admin/categories} 下的分类新增、修改、删除与启停用能力；删除仍关联资源的分类会被拒绝。</p>
  */
 @Validated
 @Slf4j
@@ -29,25 +29,27 @@ public class AdminCategoryController {
     private final CategoryService categoryService;
 
     /**
-     * 新增分类。
+     * 新增研修室分类，初始状态为启用。
      *
-     * @param categoryDTO 分类信息
+     * @param categoryDTO 分类名称与描述
      */
     @PostMapping
     @Operation(summary = "新增分类", description = "新增分类接口")
+    @AuditLog(module = "CATEGORY", operation = "CREATE", targetType = "CATEGORY")
     public void addCategory(@Valid @RequestBody CategoryDTO categoryDTO) {
         log.info("新增分类：{}", categoryDTO);
         categoryService.save(categoryDTO);
     }
 
     /**
-     * 修改指定分类。
+     * 修改指定分类的名称与描述。
      *
-     * @param categoryId  分类 ID
-     * @param categoryDTO 新的分类信息
+     * @param categoryId 分类 ID，必须为正数
+     * @param categoryDTO 新的分类名称与描述
      */
     @PatchMapping("/{categoryId}")
     @Operation(summary = "修改分类", description = "修改分类接口")
+    @AuditLog(module = "CATEGORY", operation = "UPDATE", targetType = "CATEGORY", targetId = "#categoryId")
     public void updateCategory(@PathVariable @Positive(message = "分类 ID 必须为正数") Long categoryId, @Valid @RequestBody CategoryDTO categoryDTO) {
         log.info("修改分类：{}，数据：{}", categoryId, categoryDTO);
         categoryService.update(categoryId, categoryDTO);
@@ -56,22 +58,24 @@ public class AdminCategoryController {
     /**
      * 删除指定分类。
      *
-     * @param categoryId 分类 ID
+     * @param categoryId 分类 ID，必须为正数
      */
     @DeleteMapping("/{categoryId}")
     @Operation(summary = "删除分类", description = "删除分类接口")
+    @AuditLog(module = "CATEGORY", operation = "DELETE", targetType = "CATEGORY", targetId = "#categoryId")
     public void deleteCategory(@PathVariable @Positive(message = "分类 ID 必须为正数") Long categoryId) {
         categoryService.delete(categoryId);
     }
 
     /**
-     * 修改分类的启用状态。
+     * 修改指定分类的启用状态。
      *
-     * @param categoryId 分类 ID
-     * @param status     目标状态，取值 ENABLED 或 DISABLED
+     * @param categoryId 分类 ID，必须为正数
+     * @param status 目标状态，{@code ENABLED} 或 {@code DISABLED}
      */
     @PatchMapping("/{categoryId}/status")
     @Operation(summary = "修改分类状态", description = "修改分类状态接口，status 为 ENABLED 或 DISABLED")
+    @AuditLog(module = "CATEGORY", operation = "CHANGE_STATUS", targetType = "CATEGORY", targetId = "#categoryId")
     public void changeCategoryStatus(
             @PathVariable @Positive(message = "分类 ID 必须为正数") Long categoryId, @RequestParam Status status) {
         log.info("修改分类状态：{}，状态：{}", categoryId, status);

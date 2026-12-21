@@ -34,6 +34,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtUtils jwtUtils;
     private final UserMapper userMapper;
 
+    /**
+     * 解析 {@code Authorization: Bearer} 请求头并建立当前请求的安全认证上下文。
+     *
+     * <p>令牌解析成功后，还会按用户主键检查用户状态和令牌版本。未携带令牌时直接放行，
+     * 由授权规则决定是否允许匿名访问；令牌无效、用户禁用或版本不匹配时清空认证信息，
+     * 由 Spring Security 统一生成 401 响应。</p>
+     *
+     * @param request 当前 HTTP 请求
+     * @param response 当前 HTTP 响应
+     * @param filterChain 后续过滤器链
+     * @throws ServletException 当后续过滤器处理发生 Servlet 异常时抛出
+     * @throws IOException 当后续过滤器处理发生 I/O 异常时抛出
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {

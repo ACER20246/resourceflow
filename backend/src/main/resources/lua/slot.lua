@@ -1,5 +1,3 @@
--- resources/lua/slot.lua
---
 -- 接口约定：
 --   KEYS[1] = 待删除的 key（如 slot:claim:{slotId} 或 reservation:idempotent:{userId}:{requestId}）
 --   ARGV[1] = 期望匹配的完整 value（如 token 或 "PROCESSING:" .. token）

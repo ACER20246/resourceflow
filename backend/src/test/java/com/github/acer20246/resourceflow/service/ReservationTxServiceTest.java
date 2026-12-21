@@ -11,6 +11,7 @@ import com.github.acer20246.resourceflow.entity.Reservation;
 import com.github.acer20246.resourceflow.entity.Resource;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.entity.User;
+import com.github.acer20246.resourceflow.entity.Waitlist;
 import com.github.acer20246.resourceflow.mapper.CategoryMapper;
 import com.github.acer20246.resourceflow.mapper.ReservationMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceMapper;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -34,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -167,6 +170,45 @@ class ReservationTxServiceTest {
         when(categoryMapper.selectById(CATEGORY_ID)).thenReturn(enabledCategory());
 
         assertThatCode(() -> reservationTxService.validateWaitlistSlot(full)).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("加锁顺序：直接预约必须先锁时段行 S，再锁用户行 U（防 ABBA 死锁）")
+    void createLocksSlotBeforeUser() {
+        stubCreateHappyPath();
+        when(reservationMapper.selectOne(any())).thenReturn(null);
+
+        reservationTxService.create(USER_ID, request(SLOT_ID, RESOURCE_ID));
+
+        InOrder inOrder = inOrder(resourceSlotMapper, userMapper);
+        inOrder.verify(resourceSlotMapper).selectByIdForUpdate(SLOT_ID);
+        inOrder.verify(userMapper).lockById(USER_ID);
+    }
+
+    @Test
+    @DisplayName("加锁顺序：候补递补同样先锁时段行 S，再锁用户行 U")
+    void createFromWaitlistLocksSlotBeforeUser() {
+        stubCreateHappyPath();
+        Waitlist waitlist = new Waitlist();
+        waitlist.setWaitlistId(99L);
+        waitlist.setUserId(USER_ID);
+        waitlist.setSlotId(SLOT_ID);
+
+        reservationTxService.createFromWaitlist(waitlist);
+
+        InOrder inOrder = inOrder(resourceSlotMapper, userMapper);
+        inOrder.verify(resourceSlotMapper).selectByIdForUpdate(SLOT_ID);
+        inOrder.verify(userMapper).lockById(USER_ID);
+    }
+
+    private void stubCreateHappyPath() {
+        when(resourceSlotMapper.selectByIdForUpdate(SLOT_ID)).thenReturn(bookableSlot());
+        when(resourceMapper.selectById(RESOURCE_ID)).thenReturn(enabledResource());
+        when(categoryMapper.selectById(CATEGORY_ID)).thenReturn(enabledCategory());
+        when(userMapper.lockById(USER_ID)).thenReturn(enabledUser());
+        when(reservationMapper.selectUserOverlaps(any(), any(), any(), any(), any(), any())).thenReturn(null);
+        when(resourceSlotMapper.tryOccupy(SLOT_ID)).thenReturn(1);
+        when(reservationMapper.insert(any(Reservation.class))).thenReturn(1);
     }
 
     private ReservationDTO request(Long slotId, Long resourceId) {

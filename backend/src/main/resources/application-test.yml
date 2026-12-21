@@ -1,7 +1,7 @@
 spring:
   datasource:
     hikari:
-      maximum-pool-size: 40        # 默认 10，30 并发会有一半线程在等连接         # application.yml 里是 false，这里必须打开
+      maximum-pool-size: 40        # 避免 30 并发测试时连接池不足
 resourceflow:
   scheduling:
     enabled: false

@@ -7,11 +7,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 
-/**
- * JWT 工具类，负责令牌的生成与解析。
- *
- * <p>签名密钥与有效期来自配置；启动时会校验密钥强度，拒绝空密钥、短于 32 字节的密钥以及历史默认密钥。</p>
- */
+/** JWT 工具类，负责令牌的生成、解析与启动密钥校验。 */
 @Component
 public class JwtUtils {
 
@@ -22,13 +18,34 @@ public class JwtUtils {
     /** 令牌有效期，单位毫秒。 */
     @Value("${resourceflow.jwt.jwtExpirationMillis}")
     private long jwtExpirationMillis;
+
+    private static final int MIN_SECRET_BYTES = 32;
+    private static final String LEGACY_DEFAULT_SECRET = "default_32byte_key_1234567890123456";
+
     /**
-     * 生成 JWT，载荷包含用户 ID、角色和令牌版本号。
+     * 在应用启动时校验 JWT 签名密钥强度。
      *
-     * @param userId       用户 ID，写入 subject
-     * @param role         用户角色
-     * @param tokenVersion 令牌版本号，用于使旧令牌失效
-     * @return 签名后的 JWT 字符串
+     * <p>密钥必须已配置、UTF-8 编码后至少 32 字节，且不能沿用历史默认密钥。</p>
+     *
+     * @throws IllegalStateException 当密钥缺失、长度不足或使用历史默认密钥时抛出
+     */
+    @PostConstruct
+    public void validateSecret() {
+        if (secretKey == null || secretKey.isBlank()
+                || secretKey.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES
+                || LEGACY_DEFAULT_SECRET.equals(secretKey)) {
+            throw new IllegalStateException("JWT 密钥未配置、长度不足 32 字节或使用了历史默认密钥");
+        }
+    }
+    /**
+     * 生成带 HMAC 签名的 JWT。
+     *
+     * <p>令牌主题为用户 ID，自定义载荷包含角色和令牌版本号，过期时间由当前时间加配置有效期计算。</p>
+     *
+     * @param userId 用户 ID，写入令牌主题
+     * @param role 用户角色，写入 {@code role} 载荷
+     * @param tokenVersion 当前令牌版本，写入 {@code tokenVersion} 载荷
+     * @return 紧凑序列化格式的签名 JWT
      */
     public String createJWT(Long userId, String role, Integer tokenVersion) {
         SecretKey key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
@@ -43,11 +60,12 @@ public class JwtUtils {
     }
 
     /**
-     * 校验签名并解析 JWT 载荷。
+     * 校验 JWT 签名、有效期和格式，并解析其载荷。
      *
-     * @param token 待解析的 JWT 字符串
-     * @return 令牌中的声明信息
-     * @throws RuntimeException 令牌过期、签名错误、格式非法或为空时抛出
+     * @param token 紧凑序列化格式的 JWT
+     * @return 通过校验的令牌载荷
+     * @throws RuntimeException 当令牌过期、签名错误、格式错误、类型不受支持或为空时抛出；
+     *         异常信息区分具体失败原因
      */
     public Claims parseJWT(String token) {
         SecretKey key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));

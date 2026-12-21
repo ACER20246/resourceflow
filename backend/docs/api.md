@@ -17,6 +17,8 @@
 - `POST /api/auth/register`
 - `GET /api/categories`
 - `GET /api/resources/**`（资源列表、资源详情、时间段查询）
+- `GET /actuator/health`（健康检查，仅返回基础状态）
+- Swagger / Knife4j 文档路径（生产默认通过 `SPRINGDOC_ENABLED=false` 关闭）
 
 `/api/admin/**` 需要 `ADMIN` 角色，其余接口需要登录。
 
@@ -145,8 +147,15 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 
 - `401 AUTH_1001`：用户不存在或密码错误（统一提示，避免枚举用户名）
 - `403 AUTH_1002`：用户已被禁用
+- `429 COMMON_0004`：触发登录防爆破限流（同 IP 或同 IP+用户名超出窗口限制）
 
 种子数据中的账号密码统一为 `123456`，例如 `admin / 123456`、`lisi / 123456`。
+
+### 2.3 登出
+
+`POST /api/auth/logout`
+
+需要登录。递增当前用户的 `token_version`，使此前签发的所有 JWT 立即失效；响应 `data` 为 `null`。
 
 ## 三、分类
 
@@ -334,7 +343,7 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 ```json
 {
   "resourceId": 1,
-  "slotDate": "2026-11-01T00:00:00.000+08:00",
+  "slotDate": "2026-11-01",
   "slots": [
     {
       "slotId": 4,
@@ -353,7 +362,7 @@ HTTP 状态码由响应状态行表达，与业务码分开：
 }
 ```
 
-> `slotDate` 在 `SlotVO` 中是 `java.util.Date`，示例为示意；实际格式由 Jackson 序列化配置决定。
+> `slotDate` 类型为 `LocalDate`，序列化格式为 `yyyy-MM-dd`。
 
 ## 六、预约
 
@@ -645,6 +654,34 @@ WAITING -> EXPIRED
 
 > 当前实现为逻辑停用（`DISABLED`），并递增 `token_version` 使旧令牌失效。
 
+### 8.4 站内通知
+
+#### 8.4.1 分页查询我的通知
+
+`GET /api/notifications/me`
+
+查询参数：`unreadOnly`（`true` 仅未读，`false` 或省略查询全部）、`page`（默认 1）、`pageSize`（默认 10，最大 100）。
+
+响应 `data` 为 `PageResult<NotificationVO>`，按创建时间倒序排列。
+
+#### 8.4.2 查询未读红点数
+
+`GET /api/notifications/unread-count`
+
+响应 `data` 为未读通知数量（long）。
+
+#### 8.4.3 标记单条通知已读
+
+`PATCH /api/notifications/{notificationId}/read`
+
+校验通知归属当前用户后置为已读；重复标记幂等成功，响应 `data` 为 `null`。通知不存在或不属于当前用户返回 `404 NOTIFICATION_6001`。
+
+#### 8.4.4 全部标记已读
+
+`POST /api/notifications/read-all`
+
+将当前用户全部未读通知置为已读，响应 `data` 为本次实际更新数量（int）。
+
 ## 九、管理员接口
 
 ### 9.1 分页查询用户
@@ -696,7 +733,7 @@ WAITING -> EXPIRED
 | 参数 | 位置 | 类型 | 说明 |
 |---|---|---|---|
 | `reservationId` | path | long | 预约 ID |
-| `status` | query | string | 目标状态，必须符合状态机 |
+| `status` | query | string | 目标状态，仅支持 `CANCELLED` / `COMPLETED`（`EXPIRED` 仅由系统超时自动流转，不支持手动设置） |
 
 响应 `data` 为 `ReservationVO`。非法流转返回 `409 RESERVATION_3006` 或 `400 COMMON_0001`。
 
@@ -730,6 +767,29 @@ WAITING -> EXPIRED
 
 仅 `WAITING` 可取消；成功后将状态置为 `CANCELLED` 并清空 `active_key`，响应 `data` 为 `null`。记录不存在返回 `404 WAITLIST_4001`，状态已变化返回 `409 WAITLIST_4004`。
 
+### 9.12 管理员修改时段状态
+
+`PATCH /api/admin/slots/{slotId}/status?status=DISABLED`
+
+| 参数 | 位置 | 类型 | 说明 |
+|---|---|---|---|
+| `slotId` | path | long | 时段 ID |
+| `status` | query | string | `ENABLED` / `DISABLED` |
+
+启用时根据当前占用情况恢复为 `AVAILABLE` 或 `FULL`，并使用版本号防止并发覆盖。响应 `data` 为 `ResourceSlotVO`。
+
+### 9.13 管理员批量生成时段
+
+`POST /api/admin/slots/generate?startDate=2026-12-21&endDate=2026-12-28`
+
+查询参数 `startDate`、`endDate` 均为可选（ISO 日期 `yyyy-MM-dd`），缺省时使用默认未来窗口。按 `resourceflow.slot.templates` 为所有已启用研修室幂等补齐缺失时段，响应 `data` 为本次新增数量（int）。
+
+### 9.14 管理员分页查询操作审计日志
+
+`GET /api/admin/operation-logs`
+
+查询参数支持 `operatorUserId`、`module`、`action`、`targetType`、`targetId`、`traceId`、`result`（`SUCCESS` / `FAILURE`）、`startDate`、`endDate`、`page`（默认 1）、`pageSize`（默认 10，最大 100）。响应 `data` 为 `PageResult<OperationLogVO>`，按操作时间倒序排列。
+
 ## 十、数据模型
 
 ### 10.1 ReservationVO
@@ -738,6 +798,8 @@ WAITING -> EXPIRED
 |---|---|---|
 | `reservationId` | long | 预约 ID |
 | `userId` | long | 用户 ID |
+| `studentNumber` | string | 预约人学号（列表查询填充） |
+| `username` | string | 预约人用户名（列表查询填充） |
 | `resourceId` | long | 研修室 ID |
 | `resourceName` | string | 研修室名称 |
 | `slotId` | long | 时间段 ID |
@@ -749,11 +811,10 @@ WAITING -> EXPIRED
 | `createdAt` | datetime | 创建时间 |
 | `cancelledAt` | datetime | 取消时间 |
 | `completedAt` | datetime | 完成时间 |
+| `expiredAt` | datetime | 过期时间 |
 | `checkedInAt` | datetime | 签到时间 |
 | `checkinDeadline` | datetime | 签到截止时间 |
 | `canCheckIn` | boolean | 当前是否可签到 |
-
-> `ReservationVO` 类中还声明了 `confirmedAt`、`expiredAt`、`cancelReason`，但当前 `toVO` 未赋值，返回时恒为 `null`。
 
 ### 10.2 UserVO
 
@@ -765,7 +826,15 @@ WAITING -> EXPIRED
 
 ### 10.4 WaitListDetailVO
 
-`waitlistId`、`userId`、`slotId`、`requestId`、`activeKey`、`resourceId`、`queueNo`、`status`、`createdAt`、`promotedAt`、`updatedAt`、`cancelledAt`。
+`waitlistId`、`userId`、`studentNumber`、`username`、`slotId`、`slotDate`、`startTime`、`endTime`、`resourceId`、`resourceName`、`requestId`、`queueNo`、`status`、`createdAt`、`promotedAt`、`cancelledAt`、`updatedAt`。
+
+### 10.5 NotificationVO
+
+`notificationId`、`type`、`title`、`content`、`isRead`（0 未读 / 1 已读）、`createdAt`。
+
+### 10.6 OperationLogVO
+
+`logId`、`operatorUserId`、`operatorUsername`、`module`、`action`、`targetType`、`targetId`、`requestId`、`traceId`、`result`、`detailJson`、`ipAddress`、`userAgent`、`createdAt`。
 
 ## 十一、错误码
 
@@ -774,7 +843,9 @@ WAITING -> EXPIRED
 | `COMMON_0001` | 400 | 请求参数不合法 |
 | `COMMON_0002` | 401 | 未登录或登录状态已失效 |
 | `COMMON_0003` | 403 | 无权执行该操作 |
+| `COMMON_0004` | 429 | 请求过于频繁，请稍后再试 |
 | `COMMON_0009` | 500 | 服务器内部错误 |
+| `COMMON_0010` | 404 | 请求的资源不存在 |
 | `AUTH_1001` | 401 | 用户名或密码错误 |
 | `AUTH_1002` | 403 | 用户已被禁用 |
 | `AUTH_1003` | 409 | 用户名已存在 |
@@ -783,6 +854,9 @@ WAITING -> EXPIRED
 | `CATEGORY_2002` | 409 | 分类名称已存在 |
 | `CATEGORY_2003` | 409 | 分类下存在资源，无法删除 |
 | `RESOURCE_2101` | 404 | 资源不存在 |
+| `RESOURCE_2102` | 409 | 资源时段已被并发修改，请刷新后重试 |
+| `RESOURCE_2103` | 404 | 资源时段不存在 |
+| `RESOURCE_2104` | 409 | 同名同位置的研修室已存在 |
 | `RESERVATION_3001` | 404 | 预约不存在 |
 | `RESERVATION_3002` | 403 | 无权操作他人的预约 |
 | `RESERVATION_3003` | 409 | 该时段已约满，可加入候补 |
@@ -797,6 +871,7 @@ WAITING -> EXPIRED
 | `WAITLIST_4003` | 409 | 你已预约该时段 |
 | `WAITLIST_4004` | 409 | 当前候补状态不允许该操作 |
 | `WAITLIST_4005` | 409 | requestId 已用于其他候补请求 |
+| `NOTIFICATION_6001` | 404 | 通知不存在 |
 
 ## 十二、尚未实现的接口
 
@@ -804,14 +879,15 @@ WAITING -> EXPIRED
 
 - 管理员查询时段预约/候补汇总报表
 - 取消预约响应中的 `promotedReservationId`
-- 取消原因与 `operation_log` 管理操作审计持久化
+- 取消原因持久化
 - Token 刷新接口（前端模板保留的 refresh 调用不属于当前后端契约）
 
 ## 十三、定时任务
 
 | 任务 | 频率 | 行为 |
 |---|---|---|
-| `ReservationStatusTask#expiredNoShow` | 每 10 分钟（fixedDelay） | 将超过签到宽限期仍未签到的 `CONFIRMED` 预约置为 `EXPIRED`，清空 `active_key`、回补占用计数并将时段置为 `EXPIRED`；时段已开始，不再触发候补递补 |
+| `OutboxRelayTask#relay` | 每 3 秒（fixedDelay） | 扫描 `PENDING` 且到达重试时间的 `outbox_event`，幂等写入 `user_notification` 并标记 `SENT`；失败按退避重试，超过 5 次置为 `DEAD` |
+| `ReservationStatusTask#expiredNoShow` | 每 10 分钟（fixedDelay） | 将超过签到宽限期仍未签到的 `CONFIRMED` 预约置为 `EXPIRED`，清空 `active_key`、回补占用计数并将时段置为 `EXPIRED`；同时写入 `RESERVATION_EXPIRED` Outbox 事件 |
 | `ReservationStatusTask#completeFinishedReservations` | 每 10 分钟（fixedDelay） | 将已签到且时间段已结束的 `CONFIRMED` 预约置为 `COMPLETED` |
 | `ResourceSlotTask#expiredSlots` | 每 10 分钟（fixedDelay） | 将已结束的 AVAILABLE/FULL 时段收敛为 EXPIRED |
 | `ResourceSlotTask#generateResourceSlots` | 每天 12:00 | 按配置模板为未来日期生成时段，唯一索引配合 INSERT IGNORE 防重复 |

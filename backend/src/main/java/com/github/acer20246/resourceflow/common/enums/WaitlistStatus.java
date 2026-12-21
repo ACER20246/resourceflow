@@ -20,9 +20,9 @@ public enum WaitlistStatus {
     /**
      * 将字符串解析为候补状态，忽略大小写和首尾空白。
      *
-     * @param value 状态文本
+     * @param value 候补状态名称
      * @return 对应的候补状态
-     * @throws BusinessException 值为空或不是合法状态时抛出
+     * @throws BusinessException 当值为空或不是合法候补状态时抛出
      */
     public static WaitlistStatus of(String value) {
         if (value == null || value.isBlank()) {

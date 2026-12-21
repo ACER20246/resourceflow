@@ -1,11 +1,9 @@
 package com.github.acer20246.resourceflow.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
-import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.common.result.PageResult;
@@ -13,13 +11,12 @@ import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.github.acer20246.resourceflow.dto.ReservationPageQueryDTO;
 import com.github.acer20246.resourceflow.entity.Reservation;
+import com.github.acer20246.resourceflow.entity.Resource;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.mapper.ReservationMapper;
+import com.github.acer20246.resourceflow.mapper.ResourceMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
-import com.github.acer20246.resourceflow.service.ReservationGuard;
-import com.github.acer20246.resourceflow.service.ReservationService;
-import com.github.acer20246.resourceflow.service.ReservationTxService;
-import com.github.acer20246.resourceflow.service.WaitlistService;
+import com.github.acer20246.resourceflow.service.*;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,19 +31,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
- * 预约服务实现。
- *
- * <p>创建预约按「锁定时段行 → 锁定用户行 → 幂等校验 → 时段校验 → 时间重叠校验 → 原子扣减名额 → 落库」
- * 的顺序执行，所有创建入口（直接预约、候补递补）统一按先时段、后用户的顺序加锁；
- * 库存扣减依赖数据库条件更新保证不超卖；状态变更统一走
- * {@code ReservationStatus} 状态机，取消与失效会回补名额。</p>
- *
- * <p>Redis 仅用于前置削峰和幂等加速：时段已满缓存、排他抢占锁和请求幂等键均允许失败降级，
- * 最终正确性由数据库行锁、条件更新与唯一索引保证。</p>
+ * 预约服务实现：Redis 仅作前置削峰与幂等加速（Fail-Open），最终一致性由数据库行锁、条件更新与唯一索引保证。
  */
 @Slf4j
 @Service
@@ -55,12 +46,16 @@ public class ReservationServiceImpl implements ReservationService {
 
     /** 定时任务单批处理上限，避免长事务。 */
     private static final int TASK_BATCH_SIZE = 200;
+    /** 定时任务单轮最多拉取批数，防止单次任务执行过长或死循环。 */
+    private static final int TASK_MAX_BATCHES = 50;
     /** 分页查询每页最大条数限制，防止大页码导致 OOM 或慢查询。 */
     private static final long MAX_PAGE_SIZE = 100;
+    private final OutboxService outboxService;
     /** 预约签到宽限期（分钟），超过该时间未签到的 CONFIRMED 预约会被过期。 */
     @Value("${resourceflow.reservation.check-in-grace-minutes:15}")
     private long checkInGraceMinutes;
     private final ReservationMapper reservationMapper;
+    private final ResourceMapper resourceMapper;
     private final ResourceSlotMapper resourceSlotMapper;
     private final ReservationTxService reservationTxService;
     private final ReservationGuard guard;
@@ -68,88 +63,55 @@ public class ReservationServiceImpl implements ReservationService {
     private final TransactionTemplate transactionTemplate;
 
     @Override
-    public ReservationVO getReservationById(Long reservationId, Long operatorId, boolean admin) {
+    public ReservationVO getReservationById(Long reservationId, Long userId, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
-        if (!admin && !Objects.equals(reservation.getUserId(), operatorId)) {
+        if (!admin && !Objects.equals(reservation.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         return reservationTxService.toVO(reservation);
     }
 
-    /**
-     * 创建预约的编排入口：先做持久化幂等与时段预检查，再获取 Redis 幂等权和排他抢占锁，
-     * 最后委托 {@link ReservationTxService#create} 在单个事务内完成落库。
-     *
-     * <p>本方法自身不开启事务，避免外层事务提前固定快照而影响写事务中的行锁与重叠校验；
-     * Redis 抢占失败时降级放行，正确性仍由数据库保证。</p>
-     *
-     * @param userId 预约用户 ID
-     * @param dto    创建预约请求
-     * @return 创建或幂等命中的预约详情
-     */
+    /** 创建预约编排入口（不开启外层事务，避免固定快照影响内层行锁与重叠校验）。 */
     @Override
     public ReservationVO createReservation(Long userId, ReservationDTO dto) {
-        // 校验请求合法性，抛出 BusinessException 表示请求不合法
-        validateCreateRequest(userId, dto);
-        // 持久化幂等优先于时段状态校验：首次请求成功后，即使时段开始或停用，重试仍能取回原结果。
-        Reservation persisted = reservationTxService.findByRequestId(userId, dto.getRequestId());
-        if (persisted != null) {
-            return reservationTxService.toVOForRequest(persisted, dto.getResourceId(), dto.getSlotId());
-        }
-
+        validate(userId, dto);
         String fullKey = ReservationKeys.slotFull(dto.getSlotId());
-        boolean fullCacheHit = guard.isSlotFull(fullKey);
-        // Redis 的“已满”标记可能因取消后的删除失败或进程崩溃而过期残留，不能直接作为拒绝依据。
-        // 命中后仍回源数据库；真正的名额判定由事务内的行锁、条件更新和唯一索引完成。
-        ResourceSlot slot = reservationTxService.loadBookableSlot(dto.getResourceId(), dto.getSlotId());
-        if (slot.getReservedCount() >= slot.getBookingCapacity()
-                || ResourceSlotStatus.FULL.equals(slot.getStatus())) {
-            guard.markSlotFull(fullKey);
-            throw new BusinessException(ErrorCode.RESERVATION_SLOT_FULL);
-        }
-        if (fullCacheHit) {
-            guard.evictSlotFull(fullKey);
-            log.info("清除已过期的时段已满标记: slotId={}", dto.getSlotId());
-        }
-
-        String slotKey = ReservationKeys.slotClaim(slot.getSlotId());
+        String claimKey = ReservationKeys.slotClaim(dto.getSlotId());
         String idemKey = ReservationKeys.idempotent(userId, dto.getRequestId());
         String token = ReservationGuard.token(userId, dto.getRequestId());
 
-        ReservationGuard.IdemOutcome idemOutcome = guard.tryAcquire(idemKey, token);
-        switch (idemOutcome.state()) {
+        ReservationGuard.EnterOutcome enterOutcome = guard.tryEnter(idemKey, fullKey, claimKey, token);
+        switch (enterOutcome.state()) {
             case DONE -> {
                 log.info("幂等键已完成，直接返回结果: userId={}, requestId={}", userId, dto.getRequestId());
-                return reservationTxService.toVOForRequest(
-                        requireReservation(idemOutcome.reservationId()), dto.getResourceId(), dto.getSlotId());
+                return reservationTxService.toVOForRequest(requireReservation(enterOutcome.reservationId()), dto.getResourceId(), dto.getSlotId());
             }
             case IN_PROGRESS -> {
                 log.warn("幂等键正在处理中，请勿重复提交: userId={}, requestId={}", userId, dto.getRequestId());
                 throw new BusinessException(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
             }
-            case DEGRADED -> log.warn("幂等键获取失败，降级处理: userId={}, requestId={}", userId, dto.getRequestId());
-            case ACQUIRED -> log.info("幂等键获取成功，继续处理: userId={}, requestId={}", userId, dto.getRequestId());
+            case FULL -> {
+                log.info("时段已满，前置拦截: slotId={}, userId={}", dto.getSlotId(), userId);
+                throw new BusinessException(ErrorCode.RESERVATION_SLOT_FULL);
+            }
+            case BUSY -> {
+                log.warn("时段抢占锁繁忙，快速拒绝: slotId={}, userId={}, requestId={}", dto.getSlotId(), userId, dto.getRequestId());
+                throw new BusinessException(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
+            }
+            case DEGRADED -> log.warn("Redis 前置闸门降级放行: slotId={}, userId={}, requestId={}", dto.getSlotId(), userId, dto.getRequestId());
+            case ACQUIRED -> log.info("Redis 前置闸门准入成功: slotId={}, userId={}, requestId={}", dto.getSlotId(), userId, dto.getRequestId());
         }
 
-        ReservationGuard.ClaimResult claimResult = guard.tryClaim(slotKey, token);
-        if (claimResult == ReservationGuard.ClaimResult.BUSY) {
-            if(idemOutcome.state() == ReservationGuard.IdemState.ACQUIRED){
-                guard.clear(idemKey, token);
-            }
-            throw new BusinessException(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
-        }
-        if(claimResult == ReservationGuard.ClaimResult.DEGRADED) {
-            log.warn("Redis 占位失败，降级处理: slotId={}, userId={}, requestId={}", dto.getSlotId(), userId, dto.getRequestId());
-        }
+        boolean acquired = enterOutcome.state() == ReservationGuard.EnterState.ACQUIRED;
         try {
             ReservationVO vo = reservationTxService.create(userId, dto);
             guard.markDone(idemKey, vo.getReservationId());
-            if(ReservationStatus.CONFIRMED.equals(vo.getStatus())){
+            if (ReservationStatus.CONFIRMED.equals(vo.getStatus())) {
                 guard.markSlotFull(fullKey);
             }
             return vo;
         } catch (RuntimeException e) {
-            if(idemOutcome.state() == ReservationGuard.IdemState.ACQUIRED){
+            if (acquired) {
                 guard.clear(idemKey, token);
             }
             if (e instanceof BusinessException be && ErrorCode.RESERVATION_SLOT_FULL.equals(be.getCode())) {
@@ -157,8 +119,8 @@ public class ReservationServiceImpl implements ReservationService {
             }
             throw e;
         } finally {
-            if(claimResult == ReservationGuard.ClaimResult.ACQUIRED) {
-                guard.releaseClaim(slotKey, token);
+            if (acquired) {
+                guard.releaseClaim(claimKey, token);
             }
         }
     }
@@ -217,12 +179,7 @@ public class ReservationServiceImpl implements ReservationService {
         return new PageResult<>(records, resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal());
     }
 
-    /**
-     * 转义 LIKE 查询中的通配符，避免用户输入被当作模式匹配。
-     *
-     * @param keyword 原始关键字
-     * @return 转义后的关键字，空白或空串返回 null
-     */
+    /** 转义 LIKE 查询中的通配符，避免用户输入被当作模式匹配。 */
     private static String escapeLikeKeyword(String keyword) {
         if (keyword == null) {
             return null;
@@ -246,21 +203,21 @@ public class ReservationServiceImpl implements ReservationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public ReservationVO cancelReservation(Long reservationId, Long operatorId, boolean admin) {
+    public ReservationVO cancelReservation(Long reservationId, Long userId, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
-        checkOwnership(reservation, operatorId, admin);
+        checkOwnership(reservation, userId, admin);
         doCancel(reservation);
         return reservationTxService.toVO(requireReservation(reservationId));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public ReservationVO changeStatus(Long reservationId, ReservationStatus targetStatus, Long operatorId, boolean admin) {
+    public ReservationVO changeStatus(Long reservationId, ReservationStatus targetStatus, Long userId, boolean admin) {
         if (targetStatus == null) {
             throw new BusinessException("预约状态不能为空", ErrorCode.BAD_REQUEST);
         }
         Reservation reservation = requireReservation(reservationId);
-        checkOwnership(reservation, operatorId, admin);
+        checkOwnership(reservation, userId, admin);
         ReservationStatus current = reservation.getStatus();
         if (!current.canTransitTo(targetStatus)) {
             throw new BusinessException(
@@ -270,7 +227,9 @@ public class ReservationServiceImpl implements ReservationService {
         switch (targetStatus) {
             case CANCELLED -> doCancel(reservation);
             case COMPLETED -> doComplete(reservation, admin);
-            case EXPIRED -> applyTransition(reservation, ReservationStatus.EXPIRED);
+            case EXPIRED -> throw new BusinessException(
+                    "EXPIRED 状态仅由系统超时自动流转，不支持手动设置",
+                    ErrorCode.RESERVATION_STATUS_INVALID);
             default -> throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
         return reservationTxService.toVO(requireReservation(reservationId));
@@ -281,40 +240,45 @@ public class ReservationServiceImpl implements ReservationService {
         LocalDateTime now = LocalDateTime.now();
         LocalTime targetTime = now.toLocalTime();
         LocalDate targetDate = now.toLocalDate();
-        List<Reservation> finished = reservationMapper.selectFinishedConfirmed(targetDate,targetTime, TASK_BATCH_SIZE);
         int affected = 0;
-        for (Reservation reservation : finished) {
-            try {
-                Boolean handled = transactionTemplate.execute(status -> transit(reservation, ReservationStatus.COMPLETED));
-                if (Boolean.TRUE.equals(handled)) {
-                    affected++;
+        long lastId = 0L;
+        for (int batchIndex = 0; batchIndex < TASK_MAX_BATCHES; batchIndex++) {
+            List<Reservation> finished = reservationMapper.selectFinishedConfirmed(
+                    targetDate, targetTime, lastId, TASK_BATCH_SIZE);
+            if (finished == null || finished.isEmpty()) {
+                break;
+            }
+            Long tailId = finished.getLast().getReservationId();
+            if (tailId != null) {
+                lastId = tailId;
+            }
+            for (Reservation reservation : finished) {
+                try {
+                    Boolean handled = transactionTemplate.execute(status -> transit(reservation, ReservationStatus.COMPLETED));
+                    if (Boolean.TRUE.equals(handled)) {
+                        affected++;
+                    }
+                } catch (RuntimeException e) {
+                    log.error("定时完成预约失败，跳过该记录: reservationId={}", reservation.getReservationId(), e);
                 }
-            } catch (RuntimeException e) {
-                log.error("定时完成预约失败，跳过该记录: reservationId={}", reservation.getReservationId(), e);
+            }
+            if (finished.size() < TASK_BATCH_SIZE) {
+                break;
             }
         }
         return affected;
     }
 
-    /**
-     * 确认到场：仅 CONFIRMED 且未签到的预约可签到，需在时段开始后、宽限期截止前完成。
-     *
-     * <p>通过条件更新避免并发重复签到。</p>
-     *
-     * @param reservationId 预约 ID
-     * @param operatorId    操作人 ID
-     * @param admin         是否为管理员
-     * @return true 表示签到成功
-     */
+    /** 确认到场：仅 CONFIRMED 且未签到的预约可签到，需在时段开始后、宽限期截止前完成（通过条件更新防并发重复签到）。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public boolean checkInReservation(Long reservationId, Long operatorId,boolean admin) {
+    public boolean checkInReservation(Long reservationId, Long userId , boolean admin) {
         Reservation reservation = requireReservation(reservationId);
-        log.info("预约签到: reservationId={}, userId={}", reservationId, operatorId);
+        log.info("预约签到: reservationId={}, userId={}", reservationId, userId);
         if (!Objects.equals(reservation.getStatus(), ReservationStatus.CONFIRMED)) {
             throw new BusinessException(ErrorCode.RESERVATION_STATUS_INVALID);
         }
-        if(!Objects.equals(reservation.getUserId(),operatorId)&&!admin) {
+        if(!Objects.equals(reservation.getUserId(),userId)&&!admin) {
             throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
         if(reservation.getCheckedInAt() != null) {
@@ -335,21 +299,32 @@ public class ReservationServiceImpl implements ReservationService {
         if(reservationMapper.checkInReservation(reservationId) == 0) {
             throw new BusinessException("预约状态已被并发修改，请刷新后重试");
         }
-        log.info("预约签到成功: reservationId={}, userId={}", reservationId, operatorId);
+        log.info("预约签到成功: reservationId={}, userId={}", reservationId, userId);
         return true;
     }
+
     /**
-     * 检查操作权限：普通用户只能操作自己的预约，管理员可以操作所有预约。
+     * 检查当前用户是否有权操作指定预约。
+     *
+     * @param reservation 目标预约
+     * @param userId 当前操作用户 ID
+     * @param admin 是否以管理员身份操作
+     * @throws BusinessException 当普通用户尝试操作他人预约时抛出
      */
-    public void checkOwnership(Reservation reservation, Long operatorId, boolean admin) {
-        if (!admin && !Objects.equals(reservation.getUserId(), operatorId)) {
+    public void checkOwnership(Reservation reservation, Long userId, boolean admin) {
+        if (!admin && !Objects.equals(reservation.getUserId(), userId)) {
             log.error("无权操作他人的预约");
             throw new BusinessException(ErrorCode.RESERVATION_FORBIDDEN);
         }
     }
 
     /**
-     * 取消预约前置校验与状态流转：仅允许未签到且未开始的 CONFIRMED 预约取消。
+     * 执行取消预约的前置校验与状态流转。
+     *
+     * <p>仅状态机允许且未签到、尚未开始的 {@code CONFIRMED} 预约可取消。</p>
+     *
+     * @param reservation 待取消的预约
+     * @throws BusinessException 当状态不允许、已签到、时段不存在、预约已开始或发生并发修改时抛出
      */
      public void doCancel(Reservation reservation) {
         ReservationStatus current = reservation.getStatus();
@@ -373,7 +348,14 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 完成预约前置校验与状态流转：普通用户需已签到，且当前时间在时段范围内。
+     * 执行完成预约的前置校验与状态流转。
+     *
+     * <p>普通用户必须已签到，管理员可跳过签到要求；当前时间必须处于时段开始与结束之间。</p>
+     *
+     * @param reservation 待完成的预约
+     * @param admin 是否以管理员身份操作
+     * @throws BusinessException 当预约状态不允许、未签到、时段不存在、尚未开始、
+     *         已经结束或发生并发修改时抛出
      */
     public void doComplete(Reservation reservation, boolean admin) {
         if (!ReservationStatus.CONFIRMED.equals(reservation.getStatus())) {
@@ -399,7 +381,11 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 校验当前状态并执行流转，成功后按目标状态决定是否回补名额。
+     * 校验状态机并执行预约状态流转。
+     *
+     * @param reservation 待流转的预约
+     * @param target 目标状态
+     * @throws BusinessException 当状态机不允许该流转或数据库记录已被并发修改时抛出
      */
     public void applyTransition(Reservation reservation, ReservationStatus target) {
         ReservationStatus current = reservation.getStatus();
@@ -414,7 +400,15 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 条件更新状态，并处理名额回补。返回 false 表示状态已被并发修改。
+     * 通过条件更新流转预约状态，并按目标状态处理名额与候补。
+     *
+     * <p>目标状态释放容量时，回补时段名额并尝试递补队首候补；没有用户被递补时，
+     * 注册事务提交后的 Redis 已满标记清理。</p>
+     *
+     * @param reservation 待流转的预约
+     * @param target 目标状态
+     * @return 状态更新及后续名额处理成功时返回 {@code true}
+     * @throws BusinessException 当状态已被并发修改或名额回补失败时抛出
      */
     public boolean transit(Reservation reservation, ReservationStatus target) {
         int rows = reservationMapper.transit(
@@ -426,7 +420,7 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BusinessException(ErrorCode.RESERVATION_CONCURRENT_MODIFIED);
         }
         if (target.releasesCapacity()) {
-            if(resourceSlotMapper.release(reservation.getSlotId())!=1) {;
+            if(resourceSlotMapper.release(reservation.getSlotId())!=1) {
                 throw new BusinessException("名额回补失败");
             }
             boolean promoted = waitlistService.promoteNext(reservation.getSlotId());
@@ -439,7 +433,13 @@ public class ReservationServiceImpl implements ReservationService {
         return true;
     }
 
-    /** 数据库提交后再释放 Redis 占位，避免缓存状态先于事实源发生变化。 */
+    /**
+     * 注册事务提交后的时段已满标记清理，避免缓存状态先于数据库事实源变化。
+     *
+     * @param slotId 时段 ID
+     * @throws BusinessException 当时段不存在时抛出
+     * @throws IllegalStateException 当当前线程未开启事务同步、无法注册提交回调时抛出
+     */
     public void registerSlotFullEvict(Long slotId) {
         ResourceSlot slot = resourceSlotMapper.selectById(slotId);
         if (slot == null) {
@@ -456,10 +456,11 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 按 ID 获取预约，不存在时抛出 RESERVATION_NOT_FOUND。
+     * 按 ID 获取预约。
      *
      * @param reservationId 预约 ID
      * @return 预约实体
+     * @throws BusinessException 当预约不存在时抛出，错误码为 {@code RESERVATION_NOT_FOUND}
      */
     public Reservation requireReservation(Long reservationId) {
         Reservation reservation = reservationMapper.selectById(reservationId);
@@ -470,9 +471,14 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 校验创建预约请求的合法性，抛出 BusinessException 表示请求不合法
+     * 校验创建预约请求的必填字段与幂等请求 ID 格式。
+     *
+     * @param userId 预约用户 ID
+     * @param dto 预约请求
+     * @throws BusinessException 当用户、请求对象、资源 ID、时段 ID 或请求 ID 缺失，
+     *         或请求 ID 不符合 Redis 键格式约束时抛出
      */
-    public void validateCreateRequest(Long userId, ReservationDTO dto) {
+    public void validate(Long userId, ReservationDTO dto) {
         if (userId == null) {
             throw new BusinessException("预约用户不能为空");
         }
@@ -495,86 +501,74 @@ public class ReservationServiceImpl implements ReservationService {
         }
     }
 
-    /**
-     * 处理过期未签到的预约，回补占用计数。每条预约使用独立短事务提交，避免单条脏数据拖垮整批。
-     *
-     * @return 处理的预约数量
-     */
+    /** 处理过期未签到的预约并回补占用计数（单条独立短事务提交）。 */
     @Override
     public int expireUnCheckedInReservations() {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime target = now.minusMinutes(checkInGraceMinutes);
         LocalDate targetDate = target.toLocalDate();
         LocalTime targetTime = target.toLocalTime();
-        List<Reservation> expired = reservationMapper.selectExpiredCheckIn(targetDate, targetTime, TASK_BATCH_SIZE);
         int affected = 0;
-        for (Reservation reservation : expired) {
-            try {
-                Boolean handled = transactionTemplate.execute(status -> {
-
-                    int rows = reservationMapper.expireUncheckedIn(
-                            targetDate, targetTime, reservation.getReservationId(), now);
-                    if (rows == 1) {
-                        // 未签到被发现时时段已经开始：回补占用计数，不再分配给候补。
-                        if (resourceSlotMapper.releaseExpired(reservation.getSlotId()) != 1) {
-                            throw new BusinessException("回补预约名额失败", ErrorCode.INTERNAL_ERROR);
+        long lastId = 0L;
+        for (int batchIndex = 0; batchIndex < TASK_MAX_BATCHES; batchIndex++) {
+            List<Reservation> expired = reservationMapper.selectExpiredCheckIn(
+                    targetDate, targetTime, lastId, TASK_BATCH_SIZE);
+            if (expired == null || expired.isEmpty()) {
+                break;
+            }
+            Long tailId = expired.getLast().getReservationId();
+            if (tailId != null) {
+                lastId = tailId;
+            }
+            for (Reservation reservation : expired) {
+                try {
+                    Boolean handled = transactionTemplate.execute(status -> {
+                        int rows = reservationMapper.expireUncheckedIn(
+                                targetDate, targetTime, reservation.getReservationId(), now);
+                        if (rows == 1) {
+                            if (resourceSlotMapper.releaseExpired(reservation.getSlotId()) != 1) {
+                                throw new BusinessException("回补预约名额失败", ErrorCode.INTERNAL_ERROR);
+                            }
+                            expireOutboxEvent(reservation.getReservationId(), reservation.getUserId(), reservation.getSlotId());
+                            return true;
                         }
-                        return true;
+                        return false;
+                    });
+                    if (Boolean.TRUE.equals(handled)) {
+                        affected++;
                     }
-                    return false;
-                });
-                if (Boolean.TRUE.equals(handled)) {
-                    affected++;
+                } catch (RuntimeException e) {
+                    log.error("定时过期未签到预约失败，跳过该记录: reservationId={}", reservation.getReservationId(), e);
                 }
-            } catch (RuntimeException e) {
-                log.error("定时过期未签到预约失败，跳过该记录: reservationId={}", reservation.getReservationId(), e);
+            }
+            if (expired.size() < TASK_BATCH_SIZE) {
+                break;
             }
         }
         return affected;
     }
-
-    /**
-     * 完成预约：普通用户需已签到，管理员可跳过该限制；当前时间必须处于时段范围内。
-     *
-     * @param reservationId 预约 ID
-     * @param aLong         操作人 ID
-     * @param admin         是否为管理员
-     * @return 完成后的预约详情
-     */
+    /** 完成预约：普通用户需已签到，管理员可跳过；当前时间须处于时段范围内。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ReservationVO completeReservation(Long reservationId, Long aLong, boolean admin) {
+    public ReservationVO completeReservation(Long reservationId, Long userId, boolean admin) {
         Reservation reservation = requireReservation(reservationId);
-        checkOwnership(reservation, aLong, admin);
+        checkOwnership(reservation, userId, admin);
         doComplete(reservation, admin);
-        log.info("预约完成: reservationId={}, userId={}", reservationId, aLong);
+        log.info("预约完成: reservationId={}, userId={}", reservationId, userId);
         return reservationTxService.toVO(requireReservation(reservationId));
     }
 
     /**
-     * 检查用户是否已在该时段拥有 CONFIRMED 预约。
-     *
-     * @param userId 用户 ID
-     * @param slotId 时间段 ID
-     * @return true 表示已存在有效预约
+     * 发送过期预约未签到事件到 Outbox 本地消息表，并快照研修室与时段信息。
      */
-    @Override
-    public boolean isUserInReservation(Long userId, Long slotId) {
-        LambdaQueryWrapper<Reservation> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(Reservation::getUserId, userId)
-                .eq(Reservation::getSlotId, slotId)
-                .eq(Reservation::getStatus, ReservationStatus.CONFIRMED.name());
-        return reservationMapper.selectCount(wrapper) > 0;
-    }
-
-    /**
-     * 根据预约ID获取资源ID
-     * @param reservationId 预约ID
-     * @return 资源ID
-     */
-    public long getResourceIdByReservationId(Long reservationId) {
-        Reservation reservation = requireReservation(reservationId);
-        ResourceSlot slot = resourceSlotMapper.selectById(reservation.getSlotId());
-        return slot.getResourceId();
+    public void expireOutboxEvent(Long reservationId, Long userId, Long slotId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("userId", userId);
+        payload.put("reservationId", reservationId);
+        payload.put("slotId", slotId);
+        outboxService.publish(
+                "RESERVATION_EXPIRED:" + reservationId,
+                "RESERVATION_EXPIRED",
+                payload);
     }
 }

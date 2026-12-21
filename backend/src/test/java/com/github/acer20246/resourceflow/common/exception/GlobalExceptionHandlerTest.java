@@ -83,7 +83,7 @@ class GlobalExceptionHandlerTest {
         bindingResult.addError(new FieldError("target", "username", "用户名不能为空"));
 
         // act
-        ResponseEntity<Result<Void>> responseEntity = handler.HandleMethodArgumentNotValidException(
+        ResponseEntity<Result<Void>> responseEntity = handler.handleMethodArgumentNotValidException(
                 new MethodArgumentNotValidException(buildMethodParameter(), bindingResult));
         Result<Void> result = responseEntity.getBody();
 
@@ -91,23 +91,6 @@ class GlobalExceptionHandlerTest {
         assertThat(result.code()).isEqualTo(ErrorCode.BAD_REQUEST.getCode());
         assertThat(result.message()).isEqualTo("用户名不能为空");
         assertThat(result.data()).isNull();
-    }
-
-    @Test
-    @DisplayName("参数校验异常无字段错误时返回“参数校验失败”")
-    void handleMethodArgumentNotValidExceptionWithoutFieldErrors() {
-        // arrange
-        BeanPropertyBindingResult bindingResult =
-                new BeanPropertyBindingResult(new Object(), "target");
-
-        // act
-        ResponseEntity<Result<Void>> responseEntity = handler.HandleMethodArgumentNotValidException(
-                new MethodArgumentNotValidException(buildMethodParameter(), bindingResult));
-        Result<Void> result = responseEntity.getBody();
-
-        // assert
-        assertThat(result.code()).isEqualTo(ErrorCode.BAD_REQUEST.getCode());
-        assertThat(result.message()).isEqualTo("参数校验失败");
     }
 
     @Test

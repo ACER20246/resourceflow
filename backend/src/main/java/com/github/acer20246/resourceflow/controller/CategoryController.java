@@ -1,6 +1,5 @@
 package com.github.acer20246.resourceflow.controller;
 
-import com.github.acer20246.resourceflow.entity.Category;
 import com.github.acer20246.resourceflow.service.CategoryService;
 import com.github.acer20246.resourceflow.vo.CategoryVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -14,8 +13,7 @@ import java.util.List;
 /**
  * 分类查询接口（用户端，只读）。
  *
- * <p>基础路径 {@code /api/categories}，允许匿名访问；分类的增删改由管理端
- * {@code AdminCategoryController} 负责。</p>
+ * <p>提供 {@code /api/categories} 下的研修室分类列表查询能力。</p>
  */
 @Slf4j
 @RestController
@@ -27,9 +25,9 @@ public class CategoryController {
     private final CategoryService categoryService;
 
     /**
-     * 查询全部分类（含启用和禁用）。
+     * 查询全部研修室分类。
      *
-     * @return 分类列表
+     * @return 按分类 ID 升序排列的分类列表；没有数据时返回空列表
      */
     @Operation(summary = "获取分类列表", description = "获取分类列表接口")
     @GetMapping

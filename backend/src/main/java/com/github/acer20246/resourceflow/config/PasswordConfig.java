@@ -11,9 +11,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 @Configuration
 public class PasswordConfig {
     /**
-     * 使用 Spring Security 的委托式编码器，支持带算法前缀的密码格式。
+     * 提供全局共享的委托式密码编码器，支持带算法前缀的密码格式。
      *
-     * @return 密码编码器
+     * @return Spring Security 密码编码器
      */
     @Bean
     public PasswordEncoder passwordEncoder() {

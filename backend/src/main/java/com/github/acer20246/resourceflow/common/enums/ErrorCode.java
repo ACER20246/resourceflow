@@ -6,7 +6,7 @@ import org.springframework.http.HttpStatus;
 /**
  * 业务错误码。
  *
- * <p>编码规则：{模块}_{4位序号}，序号模块内从 0001 递增，不复用已删除的码。
+ * <p>编码规则：{@code {模块}_{4位序号}}，序号模块内从 0001 递增，不复用已删除的码。</p>
  * <ul>
  *   <li>COMMON_xxxx       通用        0xxx</li>
  *   <li>AUTH_xxxx         认证        10xx</li>
@@ -16,9 +16,10 @@ import org.springframework.http.HttpStatus;
  *   <li>RESERVATION_xxxx  预约        30xx</li>
  *   <li>WAITLIST_xxxx     候补        40xx</li>
  *   <li>REPORT_xxxx       报告        50xx</li>
+ *   <li>NOTIFICATION_xxxx 通知        60xx</li>
  * </ul>
  *
- * <p>新增模块请顺延编号段（如 50xx、60xx），并在此补充一行说明。
+ * <p>新增模块请顺延编号段（如 50xx、60xx），并在此补充一行说明。</p>
  */
 @Getter
 public enum ErrorCode {
@@ -27,7 +28,9 @@ public enum ErrorCode {
     BAD_REQUEST("COMMON_0001", "请求参数不合法", HttpStatus.BAD_REQUEST),
     UNAUTHORIZED("COMMON_0002", "未登录或登录状态已失效", HttpStatus.UNAUTHORIZED),
     FORBIDDEN("COMMON_0003", "无权执行该操作", HttpStatus.FORBIDDEN),
+    TOO_MANY_REQUESTS("COMMON_0004", "请求过于频繁，请稍后再试", HttpStatus.TOO_MANY_REQUESTS),
     INTERNAL_ERROR("COMMON_0009", "服务器内部错误", HttpStatus.INTERNAL_SERVER_ERROR),
+    NOT_FOUND("COMMON_0010", "请求的资源不存在", HttpStatus.NOT_FOUND),
 
     // ===== 认证 10xx =====
     AUTH_BAD_CREDENTIALS("AUTH_1001", "用户名或密码错误", HttpStatus.UNAUTHORIZED),
@@ -46,6 +49,7 @@ public enum ErrorCode {
     RESOURCE_NOT_FOUND("RESOURCE_2101", "资源不存在", HttpStatus.NOT_FOUND),
     RESOURCE_SLOT_CONCURRENT_MODIFIED("RESOURCE_2102", "资源时段已被并发修改，请刷新后重试", HttpStatus.CONFLICT),
     RESOURCE_SLOT_NOT_FOUND("RESOURCE_2103", "资源时段不存在", HttpStatus.NOT_FOUND),
+    RESOURCE_ALREADY_EXISTS("RESOURCE_2104", "同名同位置的研修室已存在", HttpStatus.CONFLICT),
 
     // ===== 预约 30xx =====
     RESERVATION_NOT_FOUND("RESERVATION_3001", "预约不存在", HttpStatus.NOT_FOUND),
@@ -63,7 +67,10 @@ public enum ErrorCode {
     WAITLIST_ALREADY_JOINED("WAITLIST_4002", "你已在该时段的候补队列中", HttpStatus.CONFLICT),
     WAITLIST_ALREADY_RESERVED("WAITLIST_4003", "你已预约该时段", HttpStatus.CONFLICT),
     WAITLIST_STATUS_INVALID("WAITLIST_4004", "当前候补状态不允许该操作", HttpStatus.CONFLICT),
-    WAITLIST_REQUEST_CONFLICT("WAITLIST_4005", "requestId 已用于其他候补请求", HttpStatus.CONFLICT);
+    WAITLIST_REQUEST_CONFLICT("WAITLIST_4005", "requestId 已用于其他候补请求", HttpStatus.CONFLICT),
+
+    // ===== 通知 60xx =====
+    NOTIFICATION_NOT_FOUND("NOTIFICATION_6001", "通知不存在", HttpStatus.NOT_FOUND);
 
 
     /** 业务码，如 {@code COMMON_0001}。 */
@@ -79,7 +86,11 @@ public enum ErrorCode {
         this.httpStatus = httpStatus;
     }
 
-    /** 需要 int 时调用，避免再冗余存一个 int 字段 */
+    /**
+     * 返回对应 HTTP 状态的整数编码。
+     *
+     * @return HTTP 状态码，例如 {@code 400}、{@code 404}
+     */
     public int httpStatusValue() {
         return httpStatus.value();
     }

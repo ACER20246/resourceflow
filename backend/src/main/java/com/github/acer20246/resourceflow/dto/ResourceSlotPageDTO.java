@@ -10,16 +10,9 @@ import lombok.NoArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.Date;
 
-/**
- * 时间段分页查询条件。
- *
- * <p>所有字段均为可选，按「指定哪个就过滤哪个」的方式动态拼接查询条件。
- * 时间字段通过 {@code @DateTimeFormat} 声明入参格式，避免不同来源的格式差异。</p>
- */
+/** 时间段分页查询条件。 */
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -41,9 +34,9 @@ public class ResourceSlotPageDTO extends PageQuery {
     private ResourceSlotStatus status;
 
     /**
-     * 校验时间区间是否合法，供 Bean Validation 使用。
-     * <p>任一端为空时不校验，只有两端都传了才要求开始时间不晚于结束时间。</p>
-     * @return 区间合法或无法判断时返回 true
+     * 校验查询时间边界是否合法。
+     *
+     * @return 任一边界为空或开始时间不晚于结束时间时返回 {@code true}，否则返回 {@code false}
      */
     @AssertTrue(message = "开始时间不能晚于结束时间")
     public boolean isTimeRangeValid() {

@@ -17,19 +17,17 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
-/**
- * 用户服务实现。
- *
- * <p>状态、角色变更与停用都在事务内完成；禁用、改角色和停用会递增令牌版本，
- * 使该用户已签发的 JWT 立即失效。</p>
- */
+/** 用户服务实现（禁用、改角色和停用均会递增 tokenVersion 使旧 JWT 失效）。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -53,6 +51,9 @@ public class UserServiceImpl implements UserService {
         log.info("修改用户状态: userId={}, status={}", userId, status);
         if (status == null) {
             throw new BusinessException("用户状态不能为空", ErrorCode.BAD_REQUEST);
+        }
+        if (status == Status.DISABLED) {
+            checkAdminSafe(userId, false);
         }
         User user = new User();
         user.setUserId(userId);
@@ -97,8 +98,11 @@ public class UserServiceImpl implements UserService {
     public boolean updateUser(Long userId, UserDTO userDTO) {
         log.info("修改用户信息: userId={}", userId);
         User user = new User();
-        BeanUtils.copyProperties(userDTO,user);
         user.setUserId(userId);
+        if (userDTO != null) {
+            user.setEmail(trimToNull(userDTO.getEmail()));
+            user.setPhone(trimToNull(userDTO.getPhone()));
+        }
         user.setUpdatedAt(LocalDateTime.now());
         try {
             int rows = userMapper.updateById(user);
@@ -107,7 +111,7 @@ public class UserServiceImpl implements UserService {
             }
             return true;
         } catch (DuplicateKeyException e) {
-            throw new BusinessException("用户名、学号、手机号或邮箱已被使用", ErrorCode.AUTH_USERNAME_EXISTS, e);
+            throw new BusinessException("手机号或邮箱已被使用", ErrorCode.AUTH_USERNAME_EXISTS, e);
         }
     }
 
@@ -118,9 +122,13 @@ public class UserServiceImpl implements UserService {
         if (role == null) {
             throw new BusinessException("用户角色不能为空", ErrorCode.BAD_REQUEST);
         }
+        if (role != UserRole.ADMIN) {
+            checkAdminSafe(userId, false);
+        }
         User user = new User();
         user.setUserId(userId);
         user.setRole(role);
+        user.setUpdatedAt(LocalDateTime.now());
         userMapper.bumpTokenVersion(userId);
         int rows = userMapper.updateById(user);
         if(rows==0){
@@ -133,6 +141,7 @@ public class UserServiceImpl implements UserService {
     @Transactional(rollbackFor = Exception.class)
     public Boolean deleteUser(Long userId) {
         log.info("停用用户（逻辑删除）: {}", userId);
+        checkAdminSafe(userId, true);
         User user = new User();
         user.setUserId(userId);
         user.setStatus(Status.DISABLED);
@@ -143,6 +152,38 @@ public class UserServiceImpl implements UserService {
         }
         userMapper.bumpTokenVersion(userId);
         return true;
+    }
+
+    private void checkAdminSafe(Long targetUserId, boolean allowNormalSelf) {
+        Long currentUserId = currentUserIdOrNull();
+        if (!allowNormalSelf && Objects.equals(currentUserId, targetUserId)) {
+            throw new BusinessException("不能禁用或降级当前登录的管理员账号", ErrorCode.BAD_REQUEST);
+        }
+        User target = userMapper.selectById(targetUserId);
+        if (target != null && target.getRole() == UserRole.ADMIN && target.getStatus() == Status.ENABLED) {
+            if (Objects.equals(currentUserId, targetUserId)) {
+                throw new BusinessException("不能注销或停用当前登录的管理员账号", ErrorCode.BAD_REQUEST);
+            }
+            long adminCount = userMapper.selectCount(new LambdaQueryWrapper<User>()
+                    .eq(User::getRole, UserRole.ADMIN)
+                    .eq(User::getStatus, Status.ENABLED));
+            if (adminCount <= 1) {
+                throw new BusinessException("系统至少需保留一名可用管理员", ErrorCode.BAD_REQUEST);
+            }
+        }
+    }
+
+    private static Long currentUserIdOrNull() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return (auth != null && auth.getPrincipal() instanceof Long id) ? id : null;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
 }

@@ -13,8 +13,7 @@ import org.springframework.web.bind.annotation.*;
 /**
  * 当前登录用户的个人资料接口（用户端）。
  *
- * <p>基础路径 {@code /api/users/me}，用户 ID 从登录令牌中获取，
- * 因此只能查询、修改或注销自己的账号，无法操作其他用户。</p>
+ * <p>提供 {@code /api/users/me} 下的本人资料查询、联系方式修改与账号注销能力，操作对象由认证主体确定。</p>
  */
 @RestController
 @Slf4j
@@ -26,10 +25,10 @@ public class UserController {
     private final UserService userService;
 
     /**
-     * 查询当前登录用户的信息。
+     * 查询当前登录用户的个人资料。
      *
-     * @param userId 当前登录用户 ID，由框架从令牌注入
-     * @return 用户信息
+     * @param userId 由认证上下文注入的当前用户 ID
+     * @return 当前用户资料视图
      */
     @GetMapping
     @Operation(summary = "根据用户id查询用户信息")
@@ -39,24 +38,24 @@ public class UserController {
     }
 
     /**
-     * 修改当前登录用户的资料。
+     * 修改当前登录用户的邮箱和手机号等可维护资料。
      *
-     * @param userId  当前登录用户 ID，由框架从令牌注入
-     * @param userDTO 待修改的字段
-     * @return 修改是否成功
+     * @param userId 由认证上下文注入的当前用户 ID
+     * @param userDTO 待更新的用户资料
+     * @return 更新成功返回 {@code true}
      */
     @PatchMapping
     @Operation(summary = "修改用户信息")
     public Boolean updateUser(@AuthenticationPrincipal Long userId, @Valid @RequestBody UserDTO userDTO) {
-        log.info("修改用户信息, user: {}", userDTO);
+        log.info("修改用户信息, userId={}", userId);
         return userService.updateUser(userId, userDTO);
     }
 
     /**
-     * 注销当前登录用户的账号。
+     * 逻辑停用当前登录用户账号，并使该用户此前签发的 JWT 失效。
      *
-     * @param userId 当前登录用户 ID，由框架从令牌注入
-     * @return 删除是否成功
+     * @param userId 由认证上下文注入的当前用户 ID
+     * @return 注销成功返回 {@code true}
      */
     @DeleteMapping
     @Operation(summary = "删除用户")

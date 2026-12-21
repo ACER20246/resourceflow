@@ -9,10 +9,13 @@ import com.github.acer20246.resourceflow.dto.ReservationAdminQueryDTO;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.acer20246.resourceflow.entity.Reservation;
+import com.github.acer20246.resourceflow.entity.Resource;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.mapper.ReservationMapper;
+import com.github.acer20246.resourceflow.mapper.ResourceMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
 import com.github.acer20246.resourceflow.service.ReservationGuard;
+import com.github.acer20246.resourceflow.service.OutboxService;
 import com.github.acer20246.resourceflow.service.ReservationTxService;
 import com.github.acer20246.resourceflow.service.WaitlistService;
 import com.github.acer20246.resourceflow.vo.ReservationVO;
@@ -21,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,6 +37,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -66,6 +71,9 @@ class ReservationServiceImplTest {
     private ReservationMapper reservationMapper;
 
     @Mock
+    private ResourceMapper resourceMapper;
+
+    @Mock
     private ResourceSlotMapper resourceSlotMapper;
 
     @Mock
@@ -76,6 +84,9 @@ class ReservationServiceImplTest {
 
     @Mock
     private WaitlistService waitlistService;
+
+    @Mock
+    private OutboxService outboxService;
 
     @Mock
     private TransactionTemplate transactionTemplate;
@@ -103,44 +114,29 @@ class ReservationServiceImplTest {
     // ── 创建预约：外层编排 ────────────────────────────────────────
 
     @Test
-    @DisplayName("创建预约：幂等键已是 DONE，直接返回原预约且不再抢占")
+    @DisplayName("创建预约：幂等键已是 DONE，直接返回原预约且不再写库")
     void createWhenIdempotentDone() {
         Reservation existing = buildReservation("CONFIRMED");
         ReservationVO vo = ReservationVO.builder().reservationId(RESERVATION_ID).build();
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.DONE, RESERVATION_ID));
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.done(RESERVATION_ID));
         when(reservationMapper.selectById(RESERVATION_ID)).thenReturn(existing);
         when(reservationTxService.toVOForRequest(existing, RESOURCE_ID, SLOT_ID)).thenReturn(vo);
 
         ReservationVO result = reservationService.createReservation(USER_ID, buildDTO());
 
         assertThat(result.getReservationId()).isEqualTo(RESERVATION_ID);
-        verify(guard, never()).tryClaim(anyString(), anyString());
         verify(reservationTxService, never()).create(anyLong(), any());
-    }
-
-    @Test
-    @DisplayName("创建预约：数据库已有结果时不再校验当前时段状态")
-    void createWhenPersistentIdemExistsSkipsBookableValidation() {
-        Reservation existing = buildReservation("CONFIRMED");
-        ReservationVO vo = ReservationVO.builder().reservationId(RESERVATION_ID).build();
-        when(reservationTxService.findByRequestId(USER_ID, "req-0001")).thenReturn(existing);
-        when(reservationTxService.toVOForRequest(existing, RESOURCE_ID, SLOT_ID)).thenReturn(vo);
-
-        ReservationVO result = reservationService.createReservation(USER_ID, buildDTO());
-
-        assertThat(result.getReservationId()).isEqualTo(RESERVATION_ID);
-        verify(reservationTxService, never()).loadBookableSlot(anyLong(), anyLong());
-        verify(guard, never()).tryAcquire(anyString(), anyString());
-        verify(reservationTxService, never()).create(anyLong(), any());
+        verify(guard, never()).markDone(anyString(), any());
     }
 
     @Test
     @DisplayName("创建预约：相同 requestId 用于其他时段时返回幂等冲突")
     void createWhenIdempotentRequestPayloadDiffers() {
         Reservation existing = buildReservation("CONFIRMED");
-        when(reservationTxService.findByRequestId(USER_ID, "req-0001")).thenReturn(existing);
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.done(RESERVATION_ID));
+        when(reservationMapper.selectById(RESERVATION_ID)).thenReturn(existing);
         when(reservationTxService.toVOForRequest(existing, RESOURCE_ID, SLOT_ID + 1))
                 .thenThrow(new BusinessException(ErrorCode.RESERVATION_REQUEST_CONFLICT));
         ReservationDTO otherSlotRequest = buildDTO();
@@ -151,32 +147,14 @@ class ReservationServiceImplTest {
                 .extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ErrorCode.RESERVATION_REQUEST_CONFLICT);
 
-        verify(reservationTxService, never()).loadBookableSlot(anyLong(), anyLong());
-        verify(guard, never()).tryAcquire(anyString(), anyString());
+        verify(reservationTxService, never()).create(anyLong(), any());
     }
 
     @Test
     @DisplayName("创建预约：同一请求正在处理中，提示稍后重试")
     void createWhenIdempotentInProgress() {
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.IN_PROGRESS, null));
-
-        assertThatThrownBy(() -> reservationService.createReservation(USER_ID, buildDTO()))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("正在处理中");
-
-        verify(guard, never()).tryClaim(anyString(), anyString());
-        verify(reservationTxService, never()).create(anyLong(), any());
-    }
-
-    @Test
-    @DisplayName("创建预约：抢占 BUSY 只表示处理中，不误报为已约满")
-    void createWhenSlotClaimIsBusy() {
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.ACQUIRED, null));
-        when(guard.tryClaim(anyString(), anyString())).thenReturn(ReservationGuard.ClaimResult.BUSY);
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.inProgress());
 
         assertThatThrownBy(() -> reservationService.createReservation(USER_ID, buildDTO()))
                 .isInstanceOf(BusinessException.class)
@@ -184,7 +162,36 @@ class ReservationServiceImplTest {
                 .extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
 
-        verify(guard).clear(anyString(), anyString());
+        verify(reservationTxService, never()).create(anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("创建预约：时段抢占锁繁忙时快速拒绝，不误报为已约满")
+    void createWhenSlotClaimIsBusy() {
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.busy());
+
+        assertThatThrownBy(() -> reservationService.createReservation(USER_ID, buildDTO()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("正在处理中")
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.RESERVATION_REQUEST_IN_PROGRESS);
+
+        verify(guard, never()).releaseClaim(anyString(), anyString());
+        verify(reservationTxService, never()).create(anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("创建预约：时段已满由前置闸门直接拦截")
+    void createWhenSlotIsFull() {
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.full());
+
+        assertThatThrownBy(() -> reservationService.createReservation(USER_ID, buildDTO()))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.RESERVATION_SLOT_FULL);
+
         verify(reservationTxService, never()).create(anyLong(), any());
     }
 
@@ -193,16 +200,13 @@ class ReservationServiceImplTest {
     void createSuccess() {
         ReservationVO created = ReservationVO.builder()
                 .reservationId(RESERVATION_ID).status(ReservationStatus.CONFIRMED).build();
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.ACQUIRED, null));
-        when(guard.tryClaim(anyString(), anyString())).thenReturn(ReservationGuard.ClaimResult.ACQUIRED);
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.acquired());
         when(reservationTxService.create(eq(USER_ID), any(ReservationDTO.class))).thenReturn(created);
 
         ReservationVO result = reservationService.createReservation(USER_ID, buildDTO());
 
         assertThat(result).isSameAs(created);
-        verify(guard).tryClaim(anyString(), anyString());
         verify(guard).markDone(anyString(), eq(RESERVATION_ID));
         verify(guard).markSlotFull(anyString());
         verify(guard).releaseClaim(anyString(), anyString());
@@ -211,10 +215,8 @@ class ReservationServiceImplTest {
     @Test
     @DisplayName("创建预约：事务抛异常时释放抢占锁并清理幂等键，异常继续上抛")
     void createWhenTxFailsCompensates() {
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.ACQUIRED, null));
-        when(guard.tryClaim(anyString(), anyString())).thenReturn(ReservationGuard.ClaimResult.ACQUIRED);
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.acquired());
         when(reservationTxService.create(eq(USER_ID), any(ReservationDTO.class)))
                 .thenThrow(new BusinessException("该时段已约满，可加入候补"));
 
@@ -228,59 +230,38 @@ class ReservationServiceImplTest {
     }
 
     @Test
-    @DisplayName("创建预约：Redis 降级时跳过闸门，继续走数据库")
-    void createWhenRedisDegraded() {
-        ReservationVO created = ReservationVO.builder()
-                .reservationId(RESERVATION_ID).status(ReservationStatus.CONFIRMED).build();
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.DEGRADED, null));
-        when(guard.tryClaim(anyString(), anyString())).thenReturn(ReservationGuard.ClaimResult.DEGRADED);
-        when(reservationTxService.create(eq(USER_ID), any(ReservationDTO.class))).thenReturn(created);
-
-        ReservationVO result = reservationService.createReservation(USER_ID, buildDTO());
-
-        assertThat(result.getReservationId()).isEqualTo(RESERVATION_ID);
-        verify(guard, never()).releaseClaim(anyString(), anyString());
-    }
-
-    @Test
-    @DisplayName("创建预约：已满缓存残留时回源数据库，清除陈旧键后继续预约")
-    void createWhenFullCacheIsStale() {
-        ReservationVO created = ReservationVO.builder()
-                .reservationId(RESERVATION_ID).status(ReservationStatus.CONFIRMED).build();
-        when(guard.isSlotFull(anyString())).thenReturn(true);
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(buildSlot());
-        when(guard.tryAcquire(anyString(), anyString()))
-                .thenReturn(new ReservationGuard.IdemOutcome(ReservationGuard.IdemState.ACQUIRED, null));
-        when(guard.tryClaim(anyString(), anyString())).thenReturn(ReservationGuard.ClaimResult.ACQUIRED);
-        when(reservationTxService.create(eq(USER_ID), any(ReservationDTO.class))).thenReturn(created);
-
-        ReservationVO result = reservationService.createReservation(USER_ID, buildDTO());
-
-        assertThat(result).isSameAs(created);
-        verify(guard).evictSlotFull(anyString());
-        verify(reservationTxService).create(eq(USER_ID), any(ReservationDTO.class));
-    }
-
-    @Test
-    @DisplayName("创建预约：数据库确认时段仍满时必须拒绝")
-    void createWhenFullCacheIsConfirmedByDatabase() {
-        ResourceSlot fullSlot = buildSlot();
-        fullSlot.setReservedCount(1);
-        fullSlot.setStatus(ResourceSlotStatus.FULL);
-        when(guard.isSlotFull(anyString())).thenReturn(true);
-        when(reservationTxService.loadBookableSlot(RESOURCE_ID, SLOT_ID)).thenReturn(fullSlot);
+    @DisplayName("创建预约：数据库兜底判定已满时回写已满标记")
+    void createWhenDatabaseReportsFullMarksSlotFull() {
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.acquired());
+        when(reservationTxService.create(eq(USER_ID), any(ReservationDTO.class)))
+                .thenThrow(new BusinessException(ErrorCode.RESERVATION_SLOT_FULL));
 
         assertThatThrownBy(() -> reservationService.createReservation(USER_ID, buildDTO()))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ErrorCode.RESERVATION_SLOT_FULL);
 
+        verify(guard).clear(anyString(), anyString());
         verify(guard).markSlotFull(anyString());
-        verify(guard, never()).evictSlotFull(anyString());
-        verify(guard, never()).tryAcquire(anyString(), anyString());
-        verify(reservationTxService, never()).create(anyLong(), any());
+        verify(guard).releaseClaim(anyString(), anyString());
+        verify(guard, never()).markDone(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("创建预约：Redis 降级时跳过闸门，继续走数据库")
+    void createWhenRedisDegraded() {
+        ReservationVO created = ReservationVO.builder()
+                .reservationId(RESERVATION_ID).status(ReservationStatus.CONFIRMED).build();
+        when(guard.tryEnter(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(ReservationGuard.EnterOutcome.degraded());
+        when(reservationTxService.create(eq(USER_ID), any(ReservationDTO.class))).thenReturn(created);
+
+        ReservationVO result = reservationService.createReservation(USER_ID, buildDTO());
+
+        assertThat(result.getReservationId()).isEqualTo(RESERVATION_ID);
+        verify(guard, never()).releaseClaim(anyString(), anyString());
+        verify(guard, never()).clear(anyString(), anyString());
     }
 
     // ── 取消预约 ─────────────────────────────────────────────────
@@ -478,7 +459,7 @@ class ReservationServiceImplTest {
     void completeFinishedReservations() {
         Reservation finished = buildReservation("CONFIRMED");
         when(reservationMapper.selectFinishedConfirmed(
-                any(LocalDate.class), any(LocalTime.class), eq(200)))
+                any(LocalDate.class), any(LocalTime.class), eq(0L), eq(200)))
                 .thenReturn(List.of(finished));
         when(reservationMapper.transit(eq(RESERVATION_ID), eq("CONFIRMED"), eq("COMPLETED"), any(LocalDateTime.class)))
                 .thenReturn(1);
@@ -490,15 +471,23 @@ class ReservationServiceImplTest {
     }
 
     @Test
-    @DisplayName("定时任务：未签到过期回补计数且不递补")
+    @DisplayName("定时任务：未签到过期回补计数且不递补，并发布包含快照信息的 Outbox 事件")
     void expireUnCheckedInReservations() {
         Reservation expired = buildReservation("CONFIRMED");
+        LocalDateTime start = LocalDateTime.of(2026, 12, 18, 9, 0, 0);
+        ResourceSlot slot = buildSlot(start);
+        Resource resource = new Resource();
+        resource.setResourceId(RESOURCE_ID);
+        resource.setName("A101 研修室");
+
         when(reservationMapper.selectExpiredCheckIn(
-                any(LocalDate.class), any(LocalTime.class), eq(200)))
+                any(LocalDate.class), any(LocalTime.class), eq(0L), eq(200)))
                 .thenReturn(List.of(expired));
         when(reservationMapper.expireUncheckedIn(
                 any(LocalDate.class), any(LocalTime.class), eq(RESERVATION_ID), any(LocalDateTime.class)))
                 .thenReturn(1);
+        when(resourceSlotMapper.selectById(SLOT_ID)).thenReturn(slot);
+        when(resourceMapper.selectById(RESOURCE_ID)).thenReturn(resource);
         when(resourceSlotMapper.releaseExpired(SLOT_ID)).thenReturn(1);
 
         assertThat(reservationService.expireUnCheckedInReservations()).isEqualTo(1);
@@ -506,6 +495,23 @@ class ReservationServiceImplTest {
         verify(resourceSlotMapper).releaseExpired(SLOT_ID);
         verify(resourceSlotMapper, never()).release(anyLong());
         verify(waitlistService, never()).promoteNext(anyLong());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(outboxService).publish(
+                eq("RESERVATION_EXPIRED:" + RESERVATION_ID),
+                eq("RESERVATION_EXPIRED"),
+                payloadCaptor.capture());
+        Map<String, Object> payload = payloadCaptor.getValue();
+        assertThat(payload)
+                .containsEntry("userId", USER_ID)
+                .containsEntry("reservationId", RESERVATION_ID)
+                .containsEntry("slotId", SLOT_ID)
+                .containsEntry("resourceId", RESOURCE_ID)
+                .containsEntry("resourceName", "A101 研修室")
+                .containsEntry("slotDate", "2026-12-18")
+                .containsEntry("startTime", "09:00")
+                .containsEntry("endTime", "10:00");
     }
 
     @Test
@@ -513,7 +519,7 @@ class ReservationServiceImplTest {
     void expireUnCheckedInReservationsSkipsConcurrentModified() {
         Reservation expired = buildReservation("CONFIRMED");
         when(reservationMapper.selectExpiredCheckIn(
-                any(LocalDate.class), any(LocalTime.class), eq(200)))
+                any(LocalDate.class), any(LocalTime.class), eq(0L), eq(200)))
                 .thenReturn(List.of(expired));
         when(reservationMapper.expireUncheckedIn(
                 any(LocalDate.class), any(LocalTime.class), eq(RESERVATION_ID), any(LocalDateTime.class)))

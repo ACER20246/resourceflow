@@ -11,31 +11,34 @@ import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
-/**
- * 研修室资源数据访问接口，对应 {@code resource} 表。
- */
+/** 研修室资源数据访问接口（{@code resource} 表）。 */
 @Mapper
 public interface ResourceMapper extends BaseMapper<Resource> {
     /**
-     * 查询所有启用状态（ENABLED）的研修室 ID。
+     * 查询所有已启用（ENABLED）的研修室 ID。
      *
-     * <p>供定时任务为启用中的研修室生成预约时段。</p>
-     *
-     * @return 启用的研修室 ID 列表，没有时返回空列表
+     * @return 已启用研修室的 ID 列表；无匹配记录时返回空列表
      */
     @Select("SELECT resource_id FROM resource WHERE status='ENABLED'")
     List<Long> selectEnabledResourceIds();
 
     /**
-     * 分页查询研修室列表，并关联分类名称。
+     * 排他锁定研修室行（FOR UPDATE），用于新增时段时串行化重叠校验。
      *
-     * <p>各筛选参数为空时忽略该条件；名称使用模糊匹配。结果按分类 ID、研修室 ID 升序排列。</p>
+     * @param resourceId 研修室资源 ID
+     * @return 锁定的研修室资源；不存在时返回 {@code null}
+     */
+    @Select("SELECT * FROM resource WHERE resource_id = #{resourceId} FOR UPDATE")
+    Resource lockById(Long resourceId);
+
+    /**
+     * 分页查询研修室列表并关联分类名称，按分类 ID 和资源 ID 排序。
      *
-     * @param page       分页参数
-     * @param categoryId 分类 ID，为空时不限制
-     * @param name       研修室名称关键字，为空时不限制
-     * @param status     研修室状态，为空时不限制
-     * @return 研修室分页结果
+     * @param page 分页参数及结果承载对象
+     * @param categoryId 分类 ID；为 {@code null} 时不按分类过滤
+     * @param name 研修室名称模糊查询关键字；为 {@code null} 或空串时不按名称过滤
+     * @param status 资源状态；为 {@code null} 时不按状态过滤
+     * @return 包含分类名称的研修室分页结果
      */
     IPage<ResourceVO> listResources(Page<ResourceVO> page, Long categoryId, String name, Status status);
 }

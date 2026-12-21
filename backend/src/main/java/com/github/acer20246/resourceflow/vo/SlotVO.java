@@ -8,11 +8,7 @@ import lombok.NoArgsConstructor;
 import java.time.LocalDate;
 import java.util.List;
 
-/**
- * 某研修室某一天的可预约时段视图。
- *
- * <p>内嵌 {@link ResourceSlotVO} 列表，供前端按时段渲染可预约状态。</p>
- */
+/** 某研修室某一天的可预约时段视图。 */
 @Data
 @Builder
 @AllArgsConstructor

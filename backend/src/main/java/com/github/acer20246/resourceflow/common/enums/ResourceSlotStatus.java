@@ -20,9 +20,9 @@ public enum ResourceSlotStatus {
     /**
      * 将字符串解析为时段状态，忽略大小写和首尾空白。
      *
-     * @param value 状态文本
+     * @param value 时段状态名称
      * @return 对应的时段状态
-     * @throws BusinessException 值为空或不是合法状态时抛出
+     * @throws BusinessException 当值为空或不是合法时段状态时抛出
      */
     public static ResourceSlotStatus of(String value) {
         if (value == null || value.isBlank()) {

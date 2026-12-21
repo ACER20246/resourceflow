@@ -1,9 +1,6 @@
 package com.github.acer20246.resourceflow.common.redis;
-import java.time.format.DateTimeFormatter;
 import java.util.Objects;
-import com.github.acer20246.resourceflow.entity.ResourceSlot;
-
-import static java.time.format.DateTimeFormatter.ofPattern;
+import java.util.regex.Pattern;
 
 /**
  * 预约相关 Redis 键的构造工具，统一键名格式并校验入参。
@@ -13,15 +10,14 @@ import static java.time.format.DateTimeFormatter.ofPattern;
 public final class ReservationKeys {
 
     private static final int MAX_REQUEST_ID_LEN = 64;
-    private static final java.util.regex.Pattern REQUEST_ID_PATTERN = java.util.regex.Pattern.compile("^[a-zA-Z0-9_-]+$");
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+    private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+$");
     /**
-     * 构造时段抢占锁的键：{@code slot:claim:{slotId}}。
+     * 构造时段短期抢占锁键，格式为 {@code slot:claim:{slotId}}。
      *
      * @param slotId 时段 ID，必须为正数
-     * @return Redis 键
-     * @throws IllegalArgumentException slotId 为空或非正数时抛出
+     * @return 时段抢占锁的 Redis 键
+     * @throws NullPointerException 当时段 ID 为 {@code null} 时抛出
+     * @throws IllegalArgumentException 当时段 ID 不为正数时抛出
      */
     public static String slotClaim(Long slotId) {
         Objects.requireNonNull(slotId, "slotId must not be null");
@@ -32,11 +28,12 @@ public final class ReservationKeys {
     }
 
     /**
-     * 构造时段已满标记的键：{@code slot:full:{slotId}}。
+     * 构造时段已满标记键，格式为 {@code slot:full:{slotId}}。
      *
      * @param slotId 时段 ID，必须为正数
-     * @return Redis 键
-     * @throws IllegalArgumentException slotId 为空或非正数时抛出
+     * @return 时段已满标记的 Redis 键
+     * @throws NullPointerException 当时段 ID 为 {@code null} 时抛出
+     * @throws IllegalArgumentException 当时段 ID 不为正数时抛出
      */
     public static String slotFull(Long slotId) {
         Objects.requireNonNull(slotId, "slotId must not be null");
@@ -47,12 +44,13 @@ public final class ReservationKeys {
     }
 
     /**
-     * 构造预约幂等键：{@code reservation:idempotent:{userId}:{requestId}}。
+     * 构造用户级预约幂等键，格式为 {@code reservation:idempotent:{userId}:{requestId}}。
      *
-     * @param userId    用户 ID
-     * @param requestId 客户端请求标识，需符合校验规则
-     * @return Redis 键
-     * @throws IllegalArgumentException userId 为空或 requestId 非法时抛出
+     * @param userId 用户 ID，不能为 {@code null}
+     * @param requestId 客户端幂等请求 ID
+     * @return 用户与请求对应的 Redis 幂等键
+     * @throws NullPointerException 当用户 ID 为 {@code null} 时抛出
+     * @throws IllegalArgumentException 当请求 ID 为空、超长或包含非法字符时抛出
      */
     public static String idempotent(Long userId, String requestId) {
         Objects.requireNonNull(userId, "userId must not be null");
@@ -61,10 +59,12 @@ public final class ReservationKeys {
     }
 
     /**
-     * 校验 requestId：不能为空、长度不超过 64，且只能包含字母、数字、下划线和短横线。
+     * 校验客户端幂等请求 ID 是否可安全用于 Redis 键。
      *
-     * @param requestId 客户端请求标识
-     * @throws IllegalArgumentException 不满足校验规则时抛出
+     * <p>请求 ID 必须非空、长度不超过 64 个字符，且仅包含字母、数字、下划线和短横线。</p>
+     *
+     * @param requestId 待校验的客户端请求 ID
+     * @throws IllegalArgumentException 当请求 ID 为空、超长或包含非法字符时抛出
      */
     public static void validateRequestId(String requestId) {
         if (requestId == null || requestId.isEmpty()) {
