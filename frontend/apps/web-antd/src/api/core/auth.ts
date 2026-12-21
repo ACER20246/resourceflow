@@ -7,6 +7,14 @@ export namespace AuthApi {
     username?: string;
   }
 
+  /** 注册接口参数 */
+  export interface RegisterParams {
+    password: string;
+    phone?: string;
+    studentNumber?: string;
+    username: string;
+  }
+
   /** 登录接口返回值 */
   export interface LoginResult {
     token: string;          // <-- 后端返回的 token
@@ -26,6 +34,13 @@ export namespace AuthApi {
  */
 export async function loginApi(data: AuthApi.LoginParams) {
   return requestClient.post<AuthApi.LoginResult>('/auth/login', data);
+}
+
+/**
+ * 注册
+ */
+export async function registerApi(data: AuthApi.RegisterParams) {
+  return requestClient.post<null>('/auth/register', data);
 }
 
 /**

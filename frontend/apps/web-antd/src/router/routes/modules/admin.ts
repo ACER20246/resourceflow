@@ -49,12 +49,30 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'AdminSlotManage',
+        path: 'slot',
+        component: () => import('#/views/admin/slot/index.vue'),
+        meta: {
+          icon: 'lucide:clock',
+          title: '时段管理',
+        },
+      },
+      {
         name: 'AdminUsersManage',
         path: 'users',
         component: () => import('#/views/admin/users/index.vue'),
         meta: {
           icon: 'lucide:users',
           title: '用户管理',
+        },
+      },
+      {
+        name: 'AdminOperationLogManage',
+        path: 'operation-log',
+        component: () => import('#/views/admin/operation-log/index.vue'),
+        meta: {
+          icon: 'lucide:scroll-text',
+          title: '操作审计日志',
         },
       },
     ],

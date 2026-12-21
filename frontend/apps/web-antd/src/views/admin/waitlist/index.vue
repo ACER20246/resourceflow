@@ -224,8 +224,8 @@ async function handleCancel(waitlistId: number) {
     await adminCancelWaitlistApi(waitlistId);
     message.success('候补记录已取消');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '取消失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>

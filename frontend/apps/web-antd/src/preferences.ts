@@ -26,7 +26,7 @@ export const overridesPreferences = defineOverridesPreferences({
     companyName: '研修室预约平台',
     companySiteLink: '',
     date: '2026',
-    enable: true,
+    enable: false,
     icp: '',
     icpLink: '',
     settingShow: false,

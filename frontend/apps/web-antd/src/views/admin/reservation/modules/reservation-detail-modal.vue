@@ -7,7 +7,11 @@ import { useVbenModal } from '@vben/common-ui';
 
 import { Descriptions, DescriptionsItem, Divider, message, Popconfirm, Space, Tag, Button } from 'ant-design-vue';
 
-import { adminCancelReservationApi, adminCheckInApi } from '#/api';
+import {
+  adminCancelReservationApi,
+  adminCheckInApi,
+  adminUpdateReservationStatusApi,
+} from '#/api';
 
 const emit = defineEmits<{
   (e: 'reload'): void;
@@ -41,8 +45,20 @@ async function handleCheckIn() {
     message.success('已完成人工代签到');
     modalApi.close();
     emit('reload');
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '代签到失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
+  }
+}
+
+async function handleComplete() {
+  if (!record.value) return;
+  try {
+    await adminUpdateReservationStatusApi(record.value.reservationId, 'COMPLETED');
+    message.success('已将该预约标记为已完成');
+    modalApi.close();
+    emit('reload');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -53,8 +69,8 @@ async function handleCancel() {
     message.success('已强制取消该笔预约');
     modalApi.close();
     emit('reload');
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '取消失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>
@@ -91,6 +107,14 @@ async function handleCancel() {
             @confirm="handleCheckIn"
           >
             <Button size="small" type="primary">代签到</Button>
+          </Popconfirm>
+          <Popconfirm
+            title="确定将该预约状态流转为已完成吗？完成后名额不再回补。"
+            ok-text="标记完成"
+            cancel-text="取消"
+            @confirm="handleComplete"
+          >
+            <Button size="small">标记完成</Button>
           </Popconfirm>
           <Popconfirm
             title="确定强制取消该预约并立即释放名额给候补队列吗？"

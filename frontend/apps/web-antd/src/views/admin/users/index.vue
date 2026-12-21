@@ -205,8 +205,8 @@ async function handleToggleStatus(userId: number, status: 'ENABLED' | 'DISABLED'
     await updateAdminUserStatusApi(userId, status);
     message.success(status === 'ENABLED' ? '用户已启用' : '用户已禁用');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '操作失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>

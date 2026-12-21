@@ -20,14 +20,17 @@ import {
   Input,
   message,
   Modal,
+  Popconfirm,
   Row,
   Space,
   Tag,
 } from 'ant-design-vue';
 
-import { getUserInfoApi, updateUserInfoApi } from '#/api';
+import { deleteCurrentUserApi, getUserInfoApi, updateUserInfoApi } from '#/api';
+import { useAuthStore } from '#/store';
 
 const userStore = useUserStore();
+const authStore = useAuthStore();
 const editModalVisible = ref(false);
 const editFormRef = ref();
 const saving = ref(false);
@@ -66,33 +69,32 @@ function syncDataFromStore() {
   profileData.status = info.status || 'ENABLED';
 }
 
-// 编辑中的临时表单数据
+// 编辑中的临时表单数据（与后端 UserDTO 一致，仅允许修改手机号和邮箱）
 const editFormData = reactive({
-  studentNumber: '',
   phone: '',
   email: '',
 });
 
-// 格式校验规则
+// 格式校验规则（与后端 UserDTO 校验约束保持一致）
 const formRules: FormProps['rules'] = {
-  studentNumber: [
-    { required: true, message: '请输入学号或工号', trigger: 'blur' },
+  phone: [
     {
-      pattern: /^[a-zA-Z0-9]{6,16}$/,
-      message: '学号/工号格式为 6-16 位字母或数字',
+      max: 20,
+      message: '手机号长度不能超过 20 个字符',
       trigger: 'blur',
     },
-  ],
-  phone: [
-    { required: true, message: '请输入联系手机号', trigger: 'blur' },
     {
-      pattern: /^1[3-9]\d{9}$/,
+      pattern: /^$|^1[3-9]\d{9}$/,
       message: '请输入合法的 11 位手机号码',
       trigger: 'blur',
     },
   ],
   email: [
-    { required: true, message: '请输入电子邮箱', trigger: 'blur' },
+    {
+      max: 32,
+      message: '邮箱长度不能超过 32 个字符',
+      trigger: 'blur',
+    },
     {
       type: 'email',
       message: '请输入合法的邮箱格式（如 student@edu.cn）',
@@ -102,7 +104,6 @@ const formRules: FormProps['rules'] = {
 };
 
 function handleOpenEdit() {
-  editFormData.studentNumber = profileData.studentNumber;
   editFormData.phone = profileData.phone;
   editFormData.email = profileData.email;
   editModalVisible.value = true;
@@ -116,17 +117,20 @@ async function handleSaveEdit() {
     return;
   }
 
+  const payload = {
+    email: editFormData.email.trim(),
+    phone: editFormData.phone.trim(),
+  };
+
   saving.value = true;
   try {
-    await updateUserInfoApi({ ...editFormData });
-    profileData.studentNumber = editFormData.studentNumber;
-    profileData.phone = editFormData.phone;
-    profileData.email = editFormData.email;
+    await updateUserInfoApi(payload);
+    profileData.phone = payload.phone;
+    profileData.email = payload.email;
 
     if (userStore.userInfo) {
       userStore.setUserInfo({
         ...userStore.userInfo,
-        studentNumber: profileData.studentNumber,
         phone: profileData.phone,
         email: profileData.email,
       });
@@ -137,6 +141,16 @@ async function handleSaveEdit() {
     // 请求错误由全局响应拦截器展示，本地状态和弹窗保持不变。
   } finally {
     saving.value = false;
+  }
+}
+
+async function handleDeactivateAccount() {
+  try {
+    await deleteCurrentUserApi();
+    message.success('账号已注销');
+    await authStore.logout(false);
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -187,7 +201,7 @@ onMounted(async () => {
               {{ profileData.username }}
             </div>
             <div class="mt-2 text-sm text-muted-foreground">
-              学号 / 工号：{{ profileData.studentNumber }}
+              学号 / 工号：{{ profileData.studentNumber || '未填写' }}
             </div>
             <div class="mt-4">
               <Tag :color="isCurrentAdmin ? 'blue' : 'green'" class="px-4 py-1 text-sm font-medium">
@@ -218,7 +232,7 @@ onMounted(async () => {
                 <span class="font-mono font-medium text-foreground">{{ profileData.username }}</span>
               </DescriptionsItem>
               <DescriptionsItem label="学号 / 工号">
-                <span class="font-mono text-foreground">{{ profileData.studentNumber }}</span>
+                <span class="font-mono text-foreground">{{ profileData.studentNumber || '未填写' }}</span>
               </DescriptionsItem>
               <DescriptionsItem label="角色权限">
                 <Space>
@@ -231,19 +245,30 @@ onMounted(async () => {
                 </Space>
               </DescriptionsItem>
               <DescriptionsItem label="联系手机号">
-                <span class="font-mono text-foreground">{{ profileData.phone }}</span>
+                <span class="font-mono text-foreground">{{ profileData.phone || '未填写' }}</span>
               </DescriptionsItem>
               <DescriptionsItem label="电子邮箱">
-                <span class="font-mono text-foreground">{{ profileData.email }}</span>
+                <span class="font-mono text-foreground">{{ profileData.email || '未填写' }}</span>
               </DescriptionsItem>
               <DescriptionsItem label="账号状态">
-                <Badge status="success" text="正常启用 (可随时预约)" />
+                <Badge
+                  :status="profileData.status === 'ENABLED' ? 'success' : 'error'"
+                  :text="profileData.status === 'ENABLED' ? '正常启用 (可随时预约)' : '已禁用'"
+                />
               </DescriptionsItem>
             </Descriptions>
           </div>
 
-          <!-- 底部修改按钮 -->
-          <div class="mt-auto flex items-center justify-end border-t border-border pt-4">
+          <!-- 底部操作按钮 -->
+          <div class="mt-auto flex items-center justify-between border-t border-border pt-4">
+            <Popconfirm
+              title="确定要注销当前账号吗？注销后账号将被停用且当前登录立即失效。"
+              ok-text="确认注销"
+              cancel-text="取消"
+              @confirm="handleDeactivateAccount"
+            >
+              <Button danger size="middle">注销账号</Button>
+            </Popconfirm>
             <Button type="primary" size="middle" @click="handleOpenEdit">
               修改个人信息
             </Button>
@@ -269,16 +294,24 @@ onMounted(async () => {
         layout="vertical"
         class="pt-3"
       >
-        <FormItem label="学号 / 工号" name="studentNumber">
-          <Input v-model:value="editFormData.studentNumber" placeholder="请输入学号或工号" />
+        <FormItem label="学号 / 工号">
+          <Input :value="profileData.studentNumber || '未填写'" disabled />
         </FormItem>
 
         <FormItem label="联系手机号" name="phone">
-          <Input v-model:value="editFormData.phone" placeholder="用于接收签到提醒通知的11位手机号" />
+          <Input
+            v-model:value="editFormData.phone"
+            :maxlength="11"
+            placeholder="用于接收签到提醒通知的11位手机号"
+          />
         </FormItem>
 
         <FormItem label="电子邮箱" name="email">
-          <Input v-model:value="editFormData.email" placeholder="用于接收预约结果凭证的邮箱" />
+          <Input
+            v-model:value="editFormData.email"
+            :maxlength="32"
+            placeholder="用于接收预约结果凭证的邮箱（最多 32 个字符）"
+          />
         </FormItem>
       </Form>
     </Modal>
