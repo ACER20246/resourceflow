@@ -3,4 +3,3 @@ target/
 *.iml
 .workbuddy
 jmeter.log
-src/test/jmeter/**

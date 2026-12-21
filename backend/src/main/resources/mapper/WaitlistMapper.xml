@@ -9,7 +9,6 @@
         order by queue_no, created_at asc
         limit 1 FOR UPDATE
     </select>
-    <!--    查询指定时间段的第一个等待中的候补条目-->
     <select id="getWaitList" resultType="com.github.acer20246.resourceflow.vo.WaitListDetailVO">
         SELECT w.*, s.resource_id, s.slot_date, s.start_time, s.end_time, res.name AS resource_name,
                u.student_number AS student_number, u.username AS username
@@ -78,14 +77,26 @@
           AND status = 'WAITING'
     </update>
 
-    <update id="expireWaitingBefore">
-        UPDATE waitlist w
+    <select id="selectExpiredWaitingIds" resultType="java.lang.Long">
+        SELECT w.waitlist_id
+        FROM waitlist w
         JOIN resource_slot s ON w.slot_id = s.slot_id
-        SET w.status     = 'EXPIRED',
-            w.active_key = NULL,
-            w.updated_at = #{now}
         WHERE w.status = 'WAITING'
           AND (s.slot_date &lt; #{today}
                OR (s.slot_date = #{today} AND s.start_time &lt;= #{nowTime}))
+        ORDER BY w.waitlist_id
+        LIMIT #{limit}
+    </select>
+
+    <update id="expireByIds">
+        UPDATE waitlist
+        SET status     = 'EXPIRED',
+            active_key = NULL,
+            updated_at = #{now}
+        WHERE status = 'WAITING'
+          AND waitlist_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
     </update>
 </mapper>

@@ -10,6 +10,7 @@ import com.github.acer20246.resourceflow.dto.AuthRegisterDTO;
 import com.github.acer20246.resourceflow.entity.User;
 import com.github.acer20246.resourceflow.mapper.AuthMapper;
 import com.github.acer20246.resourceflow.mapper.UserMapper;
+import com.github.acer20246.resourceflow.service.LoginRateLimiter;
 import com.github.acer20246.resourceflow.vo.AuthLoginVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,8 +43,13 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class AuthServiceImplTest {
 
+    private static final String CLIENT_IP = "10.0.0.1";
+
     @Mock
     private AuthMapper authMapper;
+
+    @Mock
+    private LoginRateLimiter loginRateLimiter;
 
     @Mock
     private JwtUtils jwtUtils;
@@ -78,14 +84,16 @@ class AuthServiceImplTest {
     void loginSuccess() {
         // arrange
         User user = buildUser();
+        when(loginRateLimiter.check(CLIENT_IP, "zhangsan")).thenReturn(true);
         when(authMapper.getByUsername("zhangsan")).thenReturn(user);
         when(passwordEncoder.matches("Password123", "hashed-password")).thenReturn(true);
         when(jwtUtils.createJWT(10001L, "USER", user.getTokenVersion())).thenReturn("token-abc");
 
         // act
-        AuthLoginVO vo = authService.login(new AuthLoginDTO("zhangsan", "Password123"));
+        AuthLoginVO vo = authService.login(new AuthLoginDTO("zhangsan", "Password123"), CLIENT_IP);
 
         // assert
+        verify(loginRateLimiter).check(CLIENT_IP, "zhangsan");
         assertThat(vo.getToken()).isEqualTo("token-abc");
         assertThat(vo.getUserId()).isEqualTo(10001L);
         assertThat(vo.getUsername()).isEqualTo("zhangsan");
@@ -96,10 +104,11 @@ class AuthServiceImplTest {
     @DisplayName("登录失败：用户不存在时提示用户名或密码错误")
     void loginWithUnknownUsername() {
         // arrange
+        when(loginRateLimiter.check(CLIENT_IP, "nobody")).thenReturn(true);
         when(authMapper.getByUsername("nobody")).thenReturn(null);
 
         // act & assert
-        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("nobody", "Password123")))
+        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("nobody", "Password123"), CLIENT_IP))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("用户名或密码错误")
                 .extracting(e -> ((BusinessException) e).getCode())
@@ -109,22 +118,24 @@ class AuthServiceImplTest {
     @Test
     @DisplayName("登录失败：缺少密码时与错误凭证保持相同 401 契约")
     void loginWithMissingPassword() {
-        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", null)))
+        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", null), CLIENT_IP))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("用户名或密码错误")
                 .extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ErrorCode.AUTH_BAD_CREDENTIALS);
+        verify(loginRateLimiter, never()).check(any(), any());
     }
 
     @Test
     @DisplayName("登录失败：密码错误时提示用户名或密码错误")
     void loginWithWrongPassword() {
         // arrange
+        when(loginRateLimiter.check(CLIENT_IP, "zhangsan")).thenReturn(true);
         when(authMapper.getByUsername("zhangsan")).thenReturn(buildUser());
         when(passwordEncoder.matches("WrongPassword", "hashed-password")).thenReturn(false);
 
         // act & assert
-        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", "WrongPassword")))
+        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", "WrongPassword"), CLIENT_IP))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("用户名或密码错误");
     }
@@ -135,13 +146,26 @@ class AuthServiceImplTest {
         // arrange
         User user = buildUser();
         user.setStatus(Status.DISABLED);
+        when(loginRateLimiter.check(CLIENT_IP, "zhangsan")).thenReturn(true);
         when(authMapper.getByUsername("zhangsan")).thenReturn(user);
         when(passwordEncoder.matches("Password123", "hashed-password")).thenReturn(true);
 
         // act & assert
-        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", "Password123")))
+        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", "Password123"), CLIENT_IP))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("用户已被禁用");
+    }
+
+    @Test
+    @DisplayName("登录失败：触发限流时抛出 TOO_MANY_REQUESTS 且不再查询用户")
+    void loginRejectedByRateLimiter() {
+        when(loginRateLimiter.check(CLIENT_IP, "zhangsan")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.login(new AuthLoginDTO("zhangsan", "Password123"), CLIENT_IP))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
+        verify(authMapper, never()).getByUsername(any());
     }
 
     @Test
@@ -172,6 +196,26 @@ class AuthServiceImplTest {
         assertThat(saved.getStatus()).isEqualTo(Status.ENABLED);
         assertThat(saved.getCreatedAt()).isNotNull();
         assertThat(saved.getUpdatedAt()).isEqualTo(saved.getCreatedAt());
+    }
+
+    @Test
+    @DisplayName("注册成功：空白手机号与学号归一化为 null，避免命中唯一索引冲突")
+    void registerNormalizesBlankOptionalFieldsToNull() {
+        AuthRegisterDTO dto = AuthRegisterDTO.builder()
+                .username("lisi")
+                .password("Password123")
+                .phone("   ")
+                .studentNumber("")
+                .build();
+        when(authMapper.getByUsername("lisi")).thenReturn(null);
+        when(passwordEncoder.encode("Password123")).thenReturn("hashed-password");
+
+        authService.register(dto);
+
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(authMapper).insert(captor.capture());
+        assertThat(captor.getValue().getPhone()).isNull();
+        assertThat(captor.getValue().getStudentNumber()).isNull();
     }
 
     @Test

@@ -16,9 +16,9 @@ public enum Status {
     /**
      * 将字符串解析为启停状态，忽略大小写和首尾空白。
      *
-     * @param value 状态文本
+     * @param value 状态名称，{@code ENABLED} 或 {@code DISABLED}
      * @return 对应的启停状态
-     * @throws BusinessException 值为空或不是合法状态时抛出
+     * @throws BusinessException 当值为空或不是合法状态名称时抛出
      */
     public static Status of(String value) {
         if (value == null || value.isBlank()) {

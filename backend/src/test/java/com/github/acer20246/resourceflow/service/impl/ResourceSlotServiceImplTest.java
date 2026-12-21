@@ -4,9 +4,11 @@ import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.config.SlotAutoProperties;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.mapper.ResourceMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
+import com.github.acer20246.resourceflow.service.ReservationGuard;
 import com.github.acer20246.resourceflow.vo.ResourceSlotVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,12 @@ class ResourceSlotServiceImplTest {
 
     @Mock
     private ResourceMapper resourceMapper;
+
+    @Mock
+    private SlotAutoProperties properties;
+
+    @Mock
+    private ReservationGuard guard;
 
     @InjectMocks
     private ResourceSlotServiceImpl resourceSlotService;

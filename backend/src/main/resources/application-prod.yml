@@ -17,3 +17,24 @@ springdoc:
     enabled: ${SPRINGDOC_ENABLED:false}
   swagger-ui:
     enabled: ${SPRINGDOC_ENABLED:false}
+
+#  knife4j 生产环境打开
+knife4j:
+  enable: true
+  production: true
+
+#  HikariCP 连接池配置
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 20          # 最大连接数，按数据库承受力调
+      minimum-idle: 5                # 最小空闲连接
+      connection-timeout: 3000       # 拿连接最多等 3 秒
+      max-lifetime: 1800000          # 连接最长活 30 分钟，要小于 MySQL wait_timeout
+      idle-timeout: 600000           # 空闲 10 分钟回收
+
+  lifecycle:
+    timeout-per-shutdown-phase: 30s  # 优雅停机最多等 30 秒
+
+server:
+  shutdown: graceful                 # 收到停止信号先停收新请求，处理完再退出

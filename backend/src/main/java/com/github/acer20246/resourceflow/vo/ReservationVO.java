@@ -11,12 +11,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
-/**
- * 预约详情视图。
- *
- * <p>把时间段信息（日期、开始与结束时间）连同预约状态一起平铺返回，
- * 前端不需要再单独查询时间段。</p>
- */
+/** 预约详情视图（平铺时间段信息与签到状态）。 */
 @Schema(description = "预约详情")
 @Data
 @Builder
@@ -47,12 +42,8 @@ public class ReservationVO {
     private ReservationStatus status;
     /** 预约备注 */
     private String remark;
-    /** 取消原因，仅已取消的预约有值 */
-    private String cancelReason;
     /** 预约创建时间 */
     private LocalDateTime createdAt;
-    /** 预约确认时间 */
-    private LocalDateTime confirmedAt;
     /** 预约取消时间 */
     private LocalDateTime cancelledAt;
     /** 预约完成时间 */

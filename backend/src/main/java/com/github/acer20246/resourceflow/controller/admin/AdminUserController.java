@@ -1,4 +1,5 @@
 package com.github.acer20246.resourceflow.controller.admin;
+import com.github.acer20246.resourceflow.common.annotation.AuditLog;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.enums.UserRole;
 import com.github.acer20246.resourceflow.common.result.PageResult;
@@ -17,9 +18,8 @@ import org.springframework.web.bind.annotation.*;
 /**
  * 管理员用户管理接口。
  *
- * <p>基础路径 {@code /api/admin/users}，由安全配置限制为 ADMIN 角色，
- * 可查询用户、调整角色和状态以及删除用户；用户本人维护资料走
- * {@code UserController}。</p>
+ * <p>提供 {@code /api/admin/users} 下的用户分页查询、详情查看、角色调整、启停用与逻辑停用能力。
+ * 禁用、降级和停用操作会保护当前管理员及系统最后一个可用管理员。</p>
  */
 @Validated
 @RestController
@@ -32,10 +32,10 @@ public class AdminUserController {
     private final UserService userService;
 
     /**
-     * 分页查询用户。
+     * 按用户名、学号和状态分页查询用户。
      *
-     * @param queryDTO 分页与过滤条件
-     * @return 用户分页结果
+     * @param queryDTO 分页参数与可选筛选条件
+     * @return 用户资料分页结果
      */
     @Operation(summary = "分页查询用户")
     @GetMapping
@@ -45,14 +45,15 @@ public class AdminUserController {
     }
 
     /**
-     * 修改指定用户的角色。
+     * 修改指定用户角色，并使用户此前签发的 JWT 失效。
      *
-     * @param userId 用户 ID
-     * @param role   目标角色，取值 USER 或 ADMIN
-     * @return 修改是否成功
+     * @param userId 用户 ID，必须为正数
+     * @param role 目标角色，{@code USER} 或 {@code ADMIN}
+     * @return 修改成功返回 {@code true}
      */
     @PatchMapping("/{userId}/role")
     @Operation(summary = "修改用户角色", description = "role 为 USER 或 ADMIN")
+    @AuditLog(module = "USER", operation = "CHANGE_ROLE", targetType = "USER", targetId = "#userId")
     public Boolean changeUserRole(
             @PathVariable @Positive(message = "用户 ID 必须为正数") Long userId,
             @RequestParam UserRole role) {
@@ -61,23 +62,24 @@ public class AdminUserController {
     }
 
     /**
-     * 删除指定用户。
+     * 逻辑停用指定用户，并使该用户此前签发的 JWT 失效。
      *
-     * @param userId 用户 ID
-     * @return 删除是否成功
+     * @param userId 用户 ID，必须为正数
+     * @return 停用成功返回 {@code true}
      */
     @DeleteMapping("/{userId}")
     @Operation(summary = "删除用户")
+    @AuditLog(module = "USER", operation = "DELETE", targetType = "USER", targetId = "#userId")
     public Boolean deleteUser(@PathVariable @Positive(message = "用户 ID 必须为正数") Long userId) {
         log.info("删除用户, userId: {}", userId);
         return userService.deleteUser(userId);
     }
 
     /**
-     * 查询指定用户的信息。
+     * 查询指定用户的资料。
      *
-     * @param userId 用户 ID
-     * @return 用户信息
+     * @param userId 用户 ID，必须为正数
+     * @return 用户资料视图
      */
     @GetMapping("/{userId}")
     @Operation(summary = "根据用户id查询用户信息")
@@ -89,11 +91,14 @@ public class AdminUserController {
     /**
      * 修改指定用户的启用状态。
      *
-     * @param userId 用户 ID
-     * @param status 目标状态，取值 ENABLED 或 DISABLED
-     * @return 固定返回 true，表示状态已提交修改
+     * <p>禁用时使旧 JWT 失效，并执行当前管理员及最后一名可用管理员保护校验。</p>
+     *
+     * @param userId 用户 ID，必须为正数
+     * @param status 目标状态，{@code ENABLED} 或 {@code DISABLED}
+     * @return 修改成功返回 {@code true}
      */
     @Operation(summary = "修改用户状态", description = "status 为 ENABLED 或 DISABLED")
+    @AuditLog(module = "USER", operation = "CHANGE_STATUS", targetType = "USER", targetId = "#userId")
     @PatchMapping("/{userId}/status")
     public Boolean changeUserStatus(
             @PathVariable @Positive(message = "用户 ID 必须为正数") Long userId,

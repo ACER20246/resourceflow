@@ -18,9 +18,9 @@ import java.util.Locale;
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
     /**
-     * 注册 TraceId 过滤器，使其覆盖所有请求路径。
+     * 注册链路追踪过滤器，覆盖所有请求路径。
      *
-     * @return 过滤器注册对象
+     * @return 过滤器注册对象，执行顺序早于 Spring Security，确保 401/403 响应也携带 TraceId
      */
     @Bean
     public FilterRegistrationBean<TraceIdFilter>  traceIdFilter() {
@@ -33,9 +33,9 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     /**
-     * 注册大小写不敏感的枚举转换器，供请求参数与路径变量使用。
+     * 注册大小写不敏感的枚举参数转换器。
      *
-     * @param registry 格式化器注册表
+     * @param registry Spring MVC 的格式化与转换器注册表
      */
     @Override
     public void addFormatters(FormatterRegistry registry) {

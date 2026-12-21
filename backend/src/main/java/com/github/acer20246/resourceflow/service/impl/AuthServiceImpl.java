@@ -12,6 +12,7 @@ import com.github.acer20246.resourceflow.entity.User;
 import com.github.acer20246.resourceflow.mapper.AuthMapper;
 import com.github.acer20246.resourceflow.mapper.UserMapper;
 import com.github.acer20246.resourceflow.service.AuthService;
+import com.github.acer20246.resourceflow.service.LoginRateLimiter;
 import com.github.acer20246.resourceflow.vo.AuthLoginVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,12 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
-/**
- * 认证服务实现。
- *
- * <p>登录失败统一返回凭证错误，避免暴露用户名是否存在；注册依赖数据库唯一约束兜底并发重复注册；
- * 登出通过递增令牌版本使已签发的 JWT 失效。</p>
- */
+/** 认证服务实现（登录统一返回凭证错误以防枚举用户，登出递增 tokenVersion）。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
@@ -43,18 +39,21 @@ public class AuthServiceImpl implements AuthService {
 
     private final UserMapper userMapper;
 
+    private final LoginRateLimiter loginRateLimiter;
+
     @Override
-    public AuthLoginVO login(AuthLoginDTO loginDTO) {
+    public AuthLoginVO login(AuthLoginDTO loginDTO, String remoteAddr) {
         if (loginDTO == null || loginDTO.getUsername() == null || loginDTO.getUsername().isBlank()
                 || loginDTO.getPassword() == null || loginDTO.getPassword().isBlank()) {
             throw new BusinessException(ErrorCode.AUTH_BAD_CREDENTIALS);
         }
         String username = loginDTO.getUsername();
         String password = loginDTO.getPassword();
-        log.info("用户登录: {}", username);
-
+        log.info("用户登录: {}, IP: {}", username, remoteAddr);
+        if (!loginRateLimiter.check(remoteAddr, username)) {
+            throw new BusinessException("登录过于频繁，请 1 分钟后再试", ErrorCode.TOO_MANY_REQUESTS);
+        }
         User user = authMapper.getByUsername(username);
-
         if (user == null) {
             // 与密码错误保持相同的外部契约，避免通过 404/401 枚举已注册用户名。
             log.info("登录凭证校验失败: {}", username);
@@ -87,6 +86,8 @@ public class AuthServiceImpl implements AuthService {
         log.info("用户注册: {}", registerDTO.getUsername());
         User user = new User();
         BeanUtils.copyProperties(registerDTO, user);
+        user.setPhone(trimToNull(registerDTO.getPhone()));
+        user.setStudentNumber(trimToNull(registerDTO.getStudentNumber()));
         if (authMapper.getByUsername(registerDTO.getUsername()) != null) {
             throw new BusinessException(ErrorCode.AUTH_USERNAME_EXISTS);
         }
@@ -99,8 +100,16 @@ public class AuthServiceImpl implements AuthService {
         try {
             authMapper.insert(user);
         } catch (DuplicateKeyException e) {
-            throw new BusinessException(ErrorCode.AUTH_USERNAME_EXISTS);
+            throw new BusinessException("用户名、学号或手机号已被占用", ErrorCode.AUTH_USERNAME_EXISTS, e);
         }
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override

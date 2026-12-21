@@ -14,17 +14,14 @@ import com.github.acer20246.resourceflow.vo.CategoryVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * 分类服务实现。
- *
- * <p>分类名称在写入前做存在性校验，并发场景由数据库唯一约束兜底；
- * 删除前会检查是否仍有关联研修室。</p>
- */
+/** 研修室分类服务实现。 */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -51,6 +48,7 @@ public class CategoryServiceImpl implements CategoryService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void save(CategoryDTO categoryDTO) {
 
         Long duplicateCount = categoryMapper.selectCount(new LambdaQueryWrapper<Category>()
@@ -63,10 +61,15 @@ public class CategoryServiceImpl implements CategoryService {
         category.setCreatedAt(LocalDateTime.now());
         category.setUpdatedAt(LocalDateTime.now());
         category.setStatus(Status.ENABLED);
-        categoryMapper.insert(category);
+        try {
+            categoryMapper.insert(category);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.CATEGORY_NAME_EXISTS);
+        }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void update(Long categoryId, CategoryDTO categoryDTO) {
         Category category = categoryMapper.selectById(categoryId);
         if (category == null) {
@@ -74,10 +77,15 @@ public class CategoryServiceImpl implements CategoryService {
         }
         BeanUtils.copyProperties(categoryDTO, category);
         category.setUpdatedAt(LocalDateTime.now());
-        categoryMapper.updateById(category);
+        try {
+            categoryMapper.updateById(category);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.CATEGORY_NAME_EXISTS);
+        }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void changeStatus(Long categoryId, Status status) {
         if (status == null) {
             throw new BusinessException("分类状态不能为空", ErrorCode.BAD_REQUEST);
@@ -92,14 +100,15 @@ public class CategoryServiceImpl implements CategoryService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long categoryId) {
-        Category category = categoryMapper.selectById(categoryId);
+        Category category = categoryMapper.lockById(categoryId);
         if (category == null) {
             throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }
-        List<Resource> resources = resourceMapper.selectList(new LambdaQueryWrapper<Resource>()
+        Long resourceCount = resourceMapper.selectCount(new LambdaQueryWrapper<Resource>()
                 .eq(Resource::getCategoryId, categoryId));
-        if (!resources.isEmpty()) {
+        if (resourceCount != null && resourceCount > 0) {
             throw new BusinessException(ErrorCode.CATEGORY_HAS_RESOURCES);
         }
         categoryMapper.deleteById(categoryId);

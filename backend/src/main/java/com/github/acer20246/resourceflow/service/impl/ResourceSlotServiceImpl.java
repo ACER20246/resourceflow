@@ -6,6 +6,7 @@ import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.ResourceSlotStatus;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
+import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.common.result.PageResult;
 import com.github.acer20246.resourceflow.config.SlotAutoProperties;
 import com.github.acer20246.resourceflow.dto.ResourceSlotDTO;
@@ -14,47 +15,39 @@ import com.github.acer20246.resourceflow.entity.Resource;
 import com.github.acer20246.resourceflow.entity.ResourceSlot;
 import com.github.acer20246.resourceflow.mapper.ResourceMapper;
 import com.github.acer20246.resourceflow.mapper.ResourceSlotMapper;
+import com.github.acer20246.resourceflow.service.ReservationGuard;
 import com.github.acer20246.resourceflow.service.ResourceSlotService;
 import com.github.acer20246.resourceflow.vo.ResourceSlotVO;
 import com.github.acer20246.resourceflow.vo.SlotVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 时间段服务实现。
- *
- * <p>当前实现直接依赖 MyBatis-Plus 的条件构造器完成查询，未引入缓存；
- * 时间段库存的并发扣减由 {@code ResourceSlotMapper#tryOccupy} 在数据库层保证。</p>
- */
+/** 时间段服务实现（库存并发扣减由 {@code ResourceSlotMapper#tryOccupy} 在数据库层保证）。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class ResourceSlotServiceImpl implements ResourceSlotService {
     private static final int TASK_BATCH_SIZE = 200;
-    /**
-     * 当前业务边界为“单时段排他独占”，每个时段只允许 1 笔有效预约。
-     * bookingCapacity 字段保留用于兼容未来多座区扩展，现阶段全链路固定为 1。
-     */
+    private static final int MAX_GENERATE_DAYS = 30;
+    private static final int BATCH_INSERT_CHUNK_SIZE = 500;
+    /**  当前业务边界为“单时段排他独占”，每个时段只允许 1 笔有效预约。 */
     private static final int SINGLE_BOOKING_CAPACITY = 1;
-
     private final ResourceSlotMapper resourceSlotMapper;
     private final ResourceMapper resourceMapper;
     private final SlotAutoProperties properties;
-    /**
-     * 分页查询时间段。
-     *
-     * <p>页码和每页条数做了兜底：为空或小于 1 时分别取 1 和 10，避免负数或 0 导致 SQL 异常。</p>
-     *
-     * @param pageDTO 查询条件
-     * @return 时间段分页结果
-     */
+    private final ReservationGuard guard;
+    /** 分页查询时间段。 */
     @Override
     public PageResult<ResourceSlotVO> getSlots(ResourceSlotPageDTO pageDTO) {
         log.info("获取资源时段: {}", pageDTO);
@@ -62,13 +55,13 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         long pageSize = pageDTO.getPageSize() == null || pageDTO.getPageSize() < 1 ? 10 : pageDTO.getPageSize();
         Page<ResourceSlot> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<ResourceSlot> wrapper = new LambdaQueryWrapper<>();
+        LocalDate date = pageDTO.getSlotDate() != null ? pageDTO.getSlotDate() : LocalDate.now();
+        ResourceSlotStatus state = pageDTO.getStatus() == null ? null : pageDTO.getStatus();
         wrapper.eq(pageDTO.getResourceId() != null, ResourceSlot::getResourceId, pageDTO.getResourceId())
-                .eq(pageDTO.getSlotDate() != null, ResourceSlot::getSlotDate, pageDTO.getSlotDate())
+                .eq(pageDTO.getSlotDate() != null, ResourceSlot::getSlotDate,date)
                 .ge(pageDTO.getStartTime() != null, ResourceSlot::getStartTime, pageDTO.getStartTime())
-                // 时间段结束：小于等于 endTime
                 .le(pageDTO.getEndTime() != null, ResourceSlot::getEndTime, pageDTO.getEndTime())
-                .eq(pageDTO.getStatus() != null, ResourceSlot::getStatus,
-                        pageDTO.getStatus() == null ? null : pageDTO.getStatus().name())
+                .eq(pageDTO.getStatus() != null, ResourceSlot::getStatus, state)
                 .orderByAsc(ResourceSlot::getSlotDate, ResourceSlot::getStartTime, ResourceSlot::getSlotId)
         ;
         Page<ResourceSlot> resultPage = resourceSlotMapper.selectPage(page, wrapper);
@@ -78,13 +71,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         return new PageResult<>(voList, page.getCurrent(), page.getSize(),page.getTotal());
     }
 
-    /**
-     * 查询指定研修室某一天的全部时间段，按开始时间升序返回。
-     *
-     * @param resourceId 研修室 ID
-     * @param date       预约日期
-     * @return 该研修室当天的时段视图
-     */
+    /** 查询指定研修室某一天的全部时间段，按开始时间升序返回。 */
     @Override
     public SlotVO getSlotsByResourceIdAndDate(Long resourceId, LocalDate date) {
         log.info("获取资源时段通过资源ID和日期: {}, {}", resourceId, date);
@@ -102,16 +89,9 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .build();
     }
 
-    /**
-     * 为指定研修室新增时间段。
-     *
-     * <p>当前业务仅支持单时段排他独占，bookingCapacity 只接受 1；新增前会校验同室同日不存在重叠时段。</p>
-     *
-     * @param resourceId 研修室 ID
-     * @param slotDTO    时间段信息
-     * @return 新增的时间段视图
-     */
+    /** 为指定研修室新增时间段（单时段排他独占，bookingCapacity 固定为 1）。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public ResourceSlotVO addResourceSlot(Long resourceId, ResourceSlotDTO slotDTO) {
         log.info("添加资源时段: {}, {}", resourceId, slotDTO);
         if (resourceId == null || slotDTO == null) {
@@ -130,7 +110,7 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         if (!slotDTO.getEndTime().isAfter(slotDTO.getStartTime())) {
             throw new BusinessException("结束时间必须晚于开始时间", ErrorCode.BAD_REQUEST);
         }
-        Resource resource = resourceMapper.selectById(resourceId);
+        Resource resource = resourceMapper.lockById(resourceId);
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
@@ -151,18 +131,17 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         slot.setReservedCount(0);
         slot.setVersion(0);
         slot.setStatus(ResourceSlotStatus.AVAILABLE);
-        resourceSlotMapper.insert(slot);
+        try {
+            resourceSlotMapper.insert(slot);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("该研修室当日存在重叠时间段", ErrorCode.RESERVATION_OVERLAP, e);
+        }
         return toVO(slot);
     }
 
-    /**
-     * 修改时间段状态：更新使用乐观锁，版本冲突时抛出并发修改异常。
-     *
-     * @param slotId 时间段 ID
-     * @param status 新状态
-     * @return 修改后的时间段视图
-     */
+    /** 修改时间段状态（使用乐观锁，版本冲突时抛出并发修改异常）。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public ResourceSlotVO changeStatus(Long slotId, Status status) {
         log.info("修改资源时段状态: {}, {}", slotId, status);
         if (status == null) {
@@ -185,13 +164,27 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         }
         slot.setStatus(targetStatus);
         slot.setVersion(currentVersion + 1);
+        if (ResourceSlotStatus.AVAILABLE.equals(targetStatus)) {
+            evictSlotFullAfterCommit(slotId);
+        }
         return toVO(slot);
     }
-    /**
-     * 分批将已结束的 AVAILABLE/FULL 时段状态收敛为 EXPIRED。
-     *
-     * @return 本批处理的时段数量
-     */
+
+    private void evictSlotFullAfterCommit(Long slotId) {
+        String fullKey = ReservationKeys.slotFull(slotId);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            guard.evictSlotFull(fullKey);
+                        }
+                    });
+        } else {
+            guard.evictSlotFull(fullKey);
+        }
+    }
+    /** 分批将已结束的 AVAILABLE/FULL 时段状态收敛为 EXPIRED。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int expireResourceSlots() {
@@ -199,34 +192,58 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
         return resourceSlotMapper.expireResourceSlots(now.toLocalDate(), now.toLocalTime(), TASK_BATCH_SIZE);
     }
 
-    /**
-     * 按配置模板为所有已启用研修室批量生成未来某天的时间段。
-     *
-     * @return 生成的时间段数量
-     */
+    /** 按配置模板为所有已启用研修室幂等补齐默认未来窗口 [today, today + advanceDays] 的时间段。 */
     @Override
     public int generateResourceSlots() {
-        List<Long> enabledResourceIds = resourceMapper.selectEnabledResourceIds();
         LocalDate today = LocalDate.now();
+        return generateResourceSlots(today, today.plusDays(Math.max(0, properties.getAdvanceDays())));
+    }
 
+    /** 按配置模板为所有已启用研修室幂等补齐指定日期窗口内的时间段。 */
+    @Override
+    public int generateResourceSlots(LocalDate startDate, LocalDate endDate) {
+        LocalDate today = LocalDate.now();
+        LocalDate from = startDate == null ? today : startDate;
+        LocalDate to = endDate == null ? today.plusDays(Math.max(0, properties.getAdvanceDays())) : endDate;
+        if (from.isAfter(to)) {
+            throw new BusinessException("开始日期不能晚于结束日期", ErrorCode.BAD_REQUEST);
+        }
+        long totalDays = ChronoUnit.DAYS.between(from, to) + 1;
+        if (totalDays > MAX_GENERATE_DAYS) {
+            throw new BusinessException("单次最多批量生成 " + MAX_GENERATE_DAYS + " 天的时段", ErrorCode.BAD_REQUEST);
+        }
+        List<SlotAutoProperties.TimeSlice> templates = properties.getTemplates();
+        if (templates == null || templates.isEmpty()) {
+            return 0;
+        }
+        List<Long> enabledResourceIds = resourceMapper.selectEnabledResourceIds();
+        if (enabledResourceIds == null || enabledResourceIds.isEmpty()) {
+            return 0;
+        }
         List<ResourceSlot> slots = new ArrayList<>();
-        for (Long resourceId : enabledResourceIds) {
-                LocalDate targetDate = today.plusDays(properties.getAdvanceDays());
-                for (SlotAutoProperties.TimeSlice slice : properties.getTemplates()) {
+        for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+            for (Long resourceId : enabledResourceIds) {
+                for (SlotAutoProperties.TimeSlice slice : templates) {
                     ResourceSlot slot = new ResourceSlot();
                     slot.setResourceId(resourceId);
-                    slot.setSlotDate(targetDate);
+                    slot.setSlotDate(date);
                     slot.setStartTime(slice.getStart());
                     slot.setEndTime(slice.getEnd());
                     slot.setBookingCapacity(SINGLE_BOOKING_CAPACITY);
                     slot.setStatus(ResourceSlotStatus.AVAILABLE);
                     slots.add(slot);
                 }
+            }
         }
         if (slots.isEmpty()) {
             return 0;
         }
-        return resourceSlotMapper.batchInsert(slots);
+        int inserted = 0;
+        for (int i = 0; i < slots.size(); i += BATCH_INSERT_CHUNK_SIZE) {
+            int end = Math.min(i + BATCH_INSERT_CHUNK_SIZE, slots.size());
+            inserted += resourceSlotMapper.batchInsert(slots.subList(i, end));
+        }
+        return inserted;
     }
 
     /**
@@ -253,16 +270,5 @@ public class ResourceSlotServiceImpl implements ResourceSlotService {
                 .version(slot.getVersion())
                 .status(slot.getStatus())
                 .build();
-    }
-
-    /**
-     * 按 ID 查询时间段。
-     *
-     * @param slotId 时间段 ID
-     * @return 时间段，不存在时返回 null
-     */
-    public ResourceSlot getSlotById(Long slotId) {
-        log.info("获取资源时段通过时段ID: {}", slotId);
-        return resourceSlotMapper.selectById(slotId);
     }
 }

@@ -37,17 +37,16 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
     /**
-     * 配置安全过滤器链：关闭会话与 CSRF，按路径授权，并在用户名密码过滤器之前执行 JWT 校验。
+     * 配置无状态 JWT 安全过滤器链与路径授权规则。
      *
-     * @param http Spring Security 配置入口
+     * @param http Spring Security 的 HTTP 安全构建器
      * @return 构建完成的安全过滤器链
-     * @throws Exception 配置过程中出现错误
+     * @throws Exception 当过滤器链配置失败时抛出
      */
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
         http
-                //禁用CSRF
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -62,7 +61,6 @@ public class SecurityConfig {
                         .authenticationEntryPoint(unauthorizedEntryPoint())
                         .accessDeniedHandler(accessDeniedHandler())
                 )
-                //取消默认表单
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable);
         return http.build();
@@ -70,9 +68,9 @@ public class SecurityConfig {
 
 
     /**
-     * 处理未登录或令牌失效的请求，返回统一的 401 响应。
+     * 处理未登录或令牌失效的请求。
      *
-     * @return 认证入口处理器
+     * @return 返回统一 401 响应体的认证入口点
      */
     @Bean
     public AuthenticationEntryPoint unauthorizedEntryPoint() {
@@ -80,9 +78,9 @@ public class SecurityConfig {
     }
 
     /**
-     * 处理已登录但权限不足的请求，返回统一的 403 响应。
+     * 处理已登录但权限不足的请求。
      *
-     * @return 访问拒绝处理器
+     * @return 返回统一 403 响应体的访问拒绝处理器
      */
     @Bean
     public AccessDeniedHandler accessDeniedHandler() {

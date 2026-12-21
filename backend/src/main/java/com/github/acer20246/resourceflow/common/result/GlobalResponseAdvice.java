@@ -21,16 +21,22 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
     private final HttpServletRequest request;
 
+    /**
+     * 创建全局响应包装器。
+     *
+     * @param request 当前 HTTP 请求，用于识别 Swagger 与 Actuator 等不包装路径
+     */
     public GlobalResponseAdvice(HttpServletRequest request) {
         this.request = request;
     }
 
     /**
-     * 判断本次响应是否需要进行统一包装。
+     * 判断本次控制器返回值是否需要统一包装。
      *
-     * @param returnType    Controller 方法返回类型
-     * @param converterType 选中的消息转换器类型
-     * @return 需要包装时返回 {@code true}
+     * @param returnType 控制器方法返回类型信息
+     * @param converterType 当前选中的 HTTP 消息转换器类型
+     * @return 普通业务返回值返回 {@code true}；统一响应、ResponseEntity、二进制资源、
+     *         字符串及 Swagger、Actuator 请求返回 {@code false}
      */
     @Override
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
@@ -63,15 +69,15 @@ public class GlobalResponseAdvice implements ResponseBodyAdvice<Object> {
     }
 
     /**
-     * 包装响应体；Swagger 文档相关请求直接返回原始内容，避免文档加载失败。
+     * 将普通业务响应体包装为统一成功响应。
      *
-     * @param body                原始响应体
-     * @param returnType          Controller 方法返回类型
-     * @param selectedContentType 选中的响应内容类型
-     * @param selectedConverterType 选中的消息转换器类型
-     * @param request             当前请求
-     * @param response            当前响应
-     * @return 包装后的响应体或原始响应体
+     * @param body 原始响应体，可以为 {@code null}
+     * @param returnType 控制器方法返回类型信息
+     * @param selectedContentType 当前响应的媒体类型
+     * @param selectedConverterType 当前选中的 HTTP 消息转换器类型
+     * @param request 当前 HTTP 请求
+     * @param response 当前 HTTP 响应
+     * @return 包装后的 {@link Result}；Swagger 文档请求返回原始响应体
      */
     @Override
     public @Nullable Object beforeBodyWrite(@Nullable Object body, MethodParameter returnType, MediaType selectedContentType, Class<? extends HttpMessageConverter<?>> selectedConverterType, ServerHttpRequest request, ServerHttpResponse response) {

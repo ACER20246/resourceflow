@@ -17,27 +17,20 @@ import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
 
-/**
- * 预约记录数据访问接口，对应 {@code reservation} 表。
- *
- * <p>预约状态通过条件更新流转；{@code active_key} 唯一索引保证同一时段最多一笔有效预约。</p>
- */
+/** 预约记录数据访问接口（{@code reservation} 表，{@code active_key} 唯一索引保证单时段至多一笔有效预约）。 */
 @Mapper
 public interface ReservationMapper extends BaseMapper<Reservation> {
 
     /**
-     * 查询同一用户在指定日期内与给定时间区间重叠的活跃预约。
-     * <p>重叠判定使用半开区间 {@code [start, end)}：
-     * {@code existing.start < new.end AND existing.end > new.start}，
-     * 因此 09:00-10:00 与 10:00-11:00 不会被判定为冲突。</p>
+     * 查询同一用户在指定日期内与给定半开区间 {@code [startTime, endTime)} 重叠的占用中预约。
      *
-     * @param userId               用户 ID
-     * @param slotDate             预约日期
-     * @param startTime            新预约开始时间
-     * @param endTime              新预约结束时间
-     * @param excludeReservationId 需要排除的预约 ID，可为空
-     * @param occupyingStatuses    参与冲突判断的状态集合，见 ReservationStatus.occupyingNames()
-     * @return 冲突预约，无冲突返回 null
+     * @param userId 用户 ID
+     * @param slotDate 时段日期
+     * @param startTime 待校验区间开始时间（含）
+     * @param endTime 待校验区间结束时间（不含）
+     * @param excludeReservationId 需要排除的预约 ID；为 {@code null} 时不排除任何预约
+     * @param occupyingStatuses 参与重叠判断的占用状态名集合
+     * @return 首条冲突预约信息；无冲突时返回 {@code null}
      */
     SlotConflictVO selectUserOverlaps(@Param("userId") Long userId,
                                       @Param("slotDate") LocalDate slotDate,
@@ -47,17 +40,15 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
                                       @Param("occupyingStatuses") Collection<String> occupyingStatuses);
 
     /**
-     * 按状态机流转预约状态，使用 compare-and-set 保证并发安全与幂等。
+     * 以 CAS 条件更新预约状态，仅当前状态与期望状态一致时执行。
      *
-     * <p>仅当库中状态等于 {@code expected} 时才更新，因此重复提交或重复消费只有一次生效；
-     * 流转到非占用态（如 CANCELLED/COMPLETED/EXPIRED）时会清空 active_key，
-     * 取消操作还要求尚未签到。</p>
+     * <p>流转到非 CONFIRMED 状态时清空 {@code active_key}，并记录相应状态时间；取消操作额外要求预约尚未签到。</p>
      *
      * @param reservationId 预约 ID
-     * @param expected      期望的当前状态，不匹配则不更新
-     * @param target        目标状态
-     * @param now           当前时间
-     * @return 影响行数，0 表示状态已被并发修改
+     * @param expected 期望的当前状态
+     * @param target 目标状态
+     * @param now 状态更新时间
+     * @return 受影响行数；{@code 0} 表示状态条件或取消前置条件不满足
      */
     int transit(@Param("reservationId") Long reservationId,
                 @Param("expected") String expected,
@@ -65,53 +56,50 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
                 @Param("now") LocalDateTime now);
 
     /**
-     * 查询时段已结束且已签到的确认预约，供定时任务批量置为已完成。
+     * 按 ID 游标分批查询时段已结束且已签到的 CONFIRMED 预约。
      *
-     * <p>仅返回 status 为 CONFIRMED、checked_in_at 非空、且时段结束时间不晚于给定时间的记录，
-     * 按预约 ID 升序取指定数量。</p>
-     *
-     * @param targetDate 当前日期
-     * @param targetTime 当前时刻
-     * @param limit      单批上限，避免长事务
-     * @return 待完成的预约列表
+     * @param targetDate 结束时间比较的日期基准
+     * @param targetTime 结束时间比较的时间基准，结束时间点早于或等于该基准即满足条件
+     * @param lastId 上一批最大预约 ID，仅查询 ID 大于该值的记录
+     * @param limit 本批最多返回的记录数
+     * @return 按预约 ID 升序排列的预约列表；无匹配记录时返回空列表
      */
-    List<Reservation> selectFinishedConfirmed(@Param("targetDate") LocalDate targetDate, @Param("targetTime") LocalTime targetTime,@Param("limit") int limit);
+    List<Reservation> selectFinishedConfirmed(@Param("targetDate") LocalDate targetDate,
+                                              @Param("targetTime") LocalTime targetTime,
+                                              @Param("lastId") long lastId,
+                                              @Param("limit") int limit);
 
     /**
-     * 签到：只有 CONFIRMED 状态的预约才能签到，且只能签到一次。
-     *
-     * <p>条件更新把 checked_in_at 从 NULL 写为当前时间，重复调用影响行数为 0。</p>
+     * 条件更新签到时间，仅 CONFIRMED 且未签到的预约可签到一次。
      *
      * @param reservationId 预约 ID
-     * @return 影响行数，0 表示预约不存在、状态不符或已签到
+     * @return 受影响行数；{@code 1} 表示签到成功，{@code 0} 表示预约不满足签到条件
      */
     @Update("UPDATE reservation SET checked_in_at = NOW(3) WHERE reservation_id = #{reservationId} AND status = 'CONFIRMED' AND checked_in_at IS NULL")
     int checkInReservation(Long reservationId);
 
     /**
-     * 查询已到开始时间但仍未签到的确认预约，供定时任务批量置为过期。
+     * 按 ID 游标分批查询已到开始时间但未签到的 CONFIRMED 预约。
      *
-     * <p>仅返回 status 为 CONFIRMED、checked_in_at 为空，且时段开始时间不晚于给定时间的记录，
-     * 按预约 ID 升序取指定数量。</p>
-     *
-     * @param targetDate 当前日期
-     * @param targetTime 当前时刻
-     * @param limit      单批上限，避免长事务
-     * @return 待过期的未签到预约列表
+     * @param targetDate 开始时间比较的日期基准
+     * @param targetTime 开始时间比较的时间基准，开始时间点早于或等于该基准即满足条件
+     * @param lastId 上一批最大预约 ID，仅查询 ID 大于该值的记录
+     * @param limit 本批最多返回的记录数
+     * @return 按预约 ID 升序排列的预约列表；无匹配记录时返回空列表
      */
-    List<Reservation> selectExpiredCheckIn(@Param("targetDate") LocalDate targetDate, @Param("targetTime") LocalTime targetTime, @Param("limit") int limit);
+    List<Reservation> selectExpiredCheckIn(@Param("targetDate") LocalDate targetDate,
+                                           @Param("targetTime") LocalTime targetTime,
+                                           @Param("lastId") long lastId,
+                                           @Param("limit") int limit);
 
     /**
-     * 将指定未签到预约标记为过期。
+     * 将已到开始时间且未签到的指定 CONFIRMED 预约置为 EXPIRED，并清空 {@code active_key}。
      *
-     * <p>更新条件同时校验预约 ID、CONFIRMED 状态、未签到以及时段开始时间已到，
-     * 重复执行或状态已变化时影响行数为 0。</p>
-     *
-     * @param targetDate    当前日期，用于再次校验时段已开始
-     * @param targetTime    当前时刻，用于再次校验时段已开始
+     * @param targetDate 开始时间比较的日期基准
+     * @param targetTime 开始时间比较的时间基准
      * @param reservationId 预约 ID
-     * @param now           当前时间，写入 expired_at 与 updated_at
-     * @return 影响行数，0 表示不满足过期条件
+     * @param now 过期时间及记录更新时间
+     * @return 受影响行数；{@code 0} 表示预约不存在或状态、签到及时间条件不满足
      */
     int expireUncheckedIn(@Param("targetDate") LocalDate targetDate,
                           @Param("targetTime") LocalTime targetTime,
@@ -120,19 +108,16 @@ public interface ReservationMapper extends BaseMapper<Reservation> {
 
 
     /**
-     * 分页查询预约列表，关联时间段、研修室和用户信息。
+     * 分页查询预约列表，关联时段、研修室和用户信息，按创建时间及预约 ID 倒序排列。
      *
-     * <p>各筛选条件为空时忽略该条件；{@code userId} 与 {@code studentNumber} 都为空时
-     * 表示管理端查询全部，用户端固定传入当前用户 ID。结果按创建时间倒序排列。</p>
-     *
-     * @param page          分页参数
-     * @param userId        用户 ID，为空时不限制
-     * @param status        预约状态，为空时不限制
-     * @param resourceName  研修室名称，模糊匹配
-     * @param studentNumber 学号或工号，精确匹配
-     * @param from          创建时间下界（含）
-     * @param to            创建时间上界（不含）
-     * @return 预约分页结果
+     * @param page 分页参数及结果承载对象
+     * @param userId 用户 ID；为 {@code null} 时不按用户过滤
+     * @param status 预约状态；为 {@code null} 时不按状态过滤
+     * @param resourceName 研修室名称模糊查询关键字；为 {@code null} 或空串时不按名称过滤
+     * @param studentNumber 学号；为 {@code null} 或空串时不按学号过滤
+     * @param from 创建时间下界（含）；为 {@code null} 时不限制下界
+     * @param to 创建时间上界（不含）；为 {@code null} 时不限制上界
+     * @return 预约详情分页结果
      */
     IPage<ReservationVO> getReservation(
             Page<ReservationVO> page,

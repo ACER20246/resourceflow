@@ -19,11 +19,9 @@ public class WaitlistTask {
     private final WaitlistService waitlistService;
 
     /**
-     * 清理已过期的候补记录。
-     *
-     * <p>上一次执行结束后间隔 10 分钟再次触发。</p>
+     * 周期性清理关联时段已开始的 {@code WAITING} 候补，并释放其活跃键占位。
      */
-    @Scheduled(fixedDelay = 1000 * 60 * 10) // 10分钟执行一次
+    @Scheduled(fixedDelay = 1000 * 60 * 10)
     public void expiredWaitlists() {
         int total = waitlistService.expireWaitlists();
         log.info("处理了 {} 个过期等待列表项", total);

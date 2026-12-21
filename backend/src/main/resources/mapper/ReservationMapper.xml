@@ -40,7 +40,7 @@
     <update id="transit">
         UPDATE reservation
         SET status        = #{target},
-            active_key    = IF(#{target} IN ('PENDING', 'CONFIRMED'), active_key, NULL),
+            active_key    = IF(#{target} ='CONFIRMED', active_key, NULL),
             cancelled_at  = IF(#{target} = 'CANCELLED', #{now}, cancelled_at),
             completed_at  = IF(#{target} = 'COMPLETED', #{now}, completed_at),
             expired_at    = IF(#{target} = 'EXPIRED', #{now}, expired_at),
@@ -74,17 +74,18 @@
         WHERE r.status = 'CONFIRMED'
           AND (s.slot_date, s.end_time) &lt;= (#{targetDate}, #{targetTime})
           AND r.checked_in_at IS NOT NULL
+          AND r.reservation_id &gt; #{lastId}
         ORDER BY r.reservation_id
         LIMIT #{limit}
     </select>
 
-    <!--    新增未签到扫描-->
     <select id="selectExpiredCheckIn" resultType="com.github.acer20246.resourceflow.entity.Reservation">
         SELECT r.*
         FROM reservation r JOIN resource_slot s ON s.slot_id = r.slot_id
         WHERE r.status = 'CONFIRMED'
           AND (s.slot_date, s.start_time) &lt;= (#{targetDate}, #{targetTime})
           AND r.checked_in_at IS NULL
+          AND r.reservation_id &gt; #{lastId}
         ORDER BY r.reservation_id
         LIMIT #{limit}
     </select>

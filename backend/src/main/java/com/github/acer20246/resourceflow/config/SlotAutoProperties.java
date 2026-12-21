@@ -20,9 +20,7 @@ public class SlotAutoProperties {
     /** 每日时段的生成模板。 */
     private List<TimeSlice> templates = new ArrayList<>();
 
-    /**
-     * 单个时段的起止时间模板。
-     */
+    /** 单个时段的起止时间模板。*/
     @Data
     public static class TimeSlice {
         /** 时段开始时间。 */

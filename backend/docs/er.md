@@ -19,6 +19,7 @@ erDiagram
     USER ||--o{ RESERVATION : 发起预约
     USER ||--o{ WAITLIST : 加入候补
     USER ||--o{ OPERATION_LOG : 产生操作
+    USER ||--o{ USER_NOTIFICATION : 接收通知
     CATEGORY ||--o{ RESOURCE : 包含研修室
     RESOURCE ||--o{ RESOURCE_SLOT : 生成时间段
     RESOURCE_SLOT ||--o{ RESERVATION : 被预约
@@ -34,6 +35,7 @@ erDiagram
         varchar password
         varchar role
         varchar status
+        int token_version
         datetime created_at
         datetime updated_at
     }
@@ -43,6 +45,7 @@ erDiagram
         varchar name UK
         varchar description
         varchar status
+        int token_version
         datetime created_at
         datetime updated_at
     }
@@ -55,6 +58,7 @@ erDiagram
         int capacity
         varchar description
         varchar status
+        int token_version
         datetime created_at
         datetime updated_at
     }
@@ -69,6 +73,7 @@ erDiagram
         int reserved_count
         int version
         varchar status
+        int token_version
         datetime created_at
         datetime updated_at
     }
@@ -121,6 +126,29 @@ erDiagram
         varchar user_agent
         datetime created_at
     }
+
+    OUTBOX_EVENT {
+        bigint event_id PK
+        varchar event_key UK
+        varchar event_type
+        json payload
+        varchar status
+        int retry_count
+        datetime next_retry_at
+        datetime created_at
+        datetime updated_at
+    }
+
+    USER_NOTIFICATION {
+        bigint notification_id PK
+        bigint user_id FK
+        varchar event_key UK
+        varchar type
+        varchar title
+        varchar content
+        tinyint is_read
+        datetime created_at
+    }
 ```
 
 > 图中的 `FK` 表示业务关联关系。当前 DDL **没有创建真正的外键约束**，只建立了对应索引。
@@ -139,6 +167,7 @@ erDiagram
 | `password` | varchar(255) | 非空 | BCrypt 加密后的密码 |
 | `role` | varchar(20) | 非空，默认 `USER` | `USER` / `ADMIN` |
 | `status` | varchar(20) | 非空，默认 `ENABLED` | `ENABLED` / `DISABLED` |
+| `token_version` | int | 非空，默认 `0` | 令牌版本号；登出、禁用或改角色时递增，使旧 JWT 立即失效 |
 | `created_at` | datetime(3) | 非空 | 创建时间 |
 | `updated_at` | datetime(3) | 非空 | 更新时间 |
 
@@ -150,6 +179,7 @@ erDiagram
 | `name` | varchar(64) | 非空、唯一 | 分类名称 |
 | `description` | varchar(255) | 可空 | 分类说明 |
 | `status` | varchar(20) | 非空，默认 `ENABLED` | `ENABLED` / `DISABLED` |
+| `token_version` | int | 非空，默认 `0` | 令牌版本号；登出、禁用或改角色时递增，使旧 JWT 立即失效 |
 | `created_at` | datetime(3) | 非空 | 创建时间 |
 | `updated_at` | datetime(3) | 非空 | 更新时间 |
 
@@ -164,6 +194,7 @@ erDiagram
 | `capacity` | int | 非空，`> 0` | 物理容纳人数 |
 | `description` | varchar(500) | 可空 | 说明 |
 | `status` | varchar(20) | 非空，默认 `ENABLED` | `ENABLED` / `DISABLED` |
+| `token_version` | int | 非空，默认 `0` | 令牌版本号；登出、禁用或改角色时递增，使旧 JWT 立即失效 |
 | `created_at` | datetime(3) | 非空 | 创建时间 |
 | `updated_at` | datetime(3) | 非空 | 更新时间 |
 
@@ -246,7 +277,34 @@ erDiagram
 | `user_agent` | varchar(512) | 可空 | User-Agent |
 | `created_at` | datetime(3) | 非空 | 操作时间 |
 
-> 该表当前只有建表和种子数据，代码中没有任何写入逻辑。
+> 该表通过 `@AuditLog` + `AuditLogAspect` 切面与有界线程池 `auditExecutor`（核心 2、最大 4、队列 100）异步写入，峰值拒绝只打告警日志，不反压核心预约链路。
+
+### 8. 本地消息表 `outbox_event`
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `event_id` | bigint | 主键、自增 | 事件 ID |
+| `event_key` | varchar(128) | 非空、唯一 | 业务幂等键，如 `WAITLIST_PROMOTED:101` / `RESERVATION_EXPIRED:201` |
+| `event_type` | varchar(64) | 非空 | 事件类型：`WAITLIST_PROMOTED` / `RESERVATION_EXPIRED` |
+| `payload` | json | 非空 | 事件快照（接收人、资源/时段信息、预约 ID、`traceId` 等） |
+| `status` | varchar(20) | 非空，默认 `PENDING` | `PENDING` / `SENT` / `DEAD` |
+| `retry_count` | int | 非空，默认 `0` | 已重试次数 |
+| `next_retry_at` | datetime(3) | 非空 | 下次重试时间 |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
+| `updated_at` | datetime(3) | 非空 | 更新时间 |
+
+### 9. 用户站内通知表 `user_notification`
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `notification_id` | bigint | 主键、自增 | 通知 ID |
+| `user_id` | bigint | 非空 | 接收用户 ID |
+| `event_key` | varchar(128) | 非空、唯一 | 消费端幂等键，复用 `outbox_event.event_key` |
+| `type` | varchar(64) | 非空 | 通知类型：`WAITLIST_PROMOTED` / `RESERVATION_EXPIRED` |
+| `title` | varchar(128) | 非空 | 通知标题 |
+| `content` | varchar(512) | 非空 | 通知正文 |
+| `is_read` | tinyint | 非空，默认 `0` | 是否已读：`0` 未读 / `1` 已读 |
+| `created_at` | datetime(3) | 非空 | 创建时间 |
 
 ## 四、实体关系
 
@@ -259,6 +317,8 @@ erDiagram
 | `user` - `waitlist` | 1:N | 一个用户可以加入多个时段的候补 |
 | `resource_slot` - `waitlist` | 1:N | 一个时段可以有多条候补 |
 | `waitlist` - `reservation` | 0..1 | 递补成功后通过 `source_waitlist_id` 关联 |
+| `outbox_event` - `user_notification` | 1:0..1 | 通过 `event_key` 唯一键实现消费端幂等投递 |
+| `user` - `user_notification` | 1:N | 用户接收多条站内通知 |
 
 ## 五、约束与索引
 
@@ -289,6 +349,12 @@ waitlist:
   uk_waitlists_user_request (user_id, request_id)
   uk_waitlists_slot_queue   (slot_id, queue_no)
   uk_waitlists_active_key   (active_key)
+
+outbox_event:
+  uk_outbox_event_key       (event_key)
+
+user_notification:
+  uk_notification_event_key (event_key)
 ```
 
 `(user_id, request_id)` 用于接口幂等：客户端重复提交时返回原记录，不产生第二笔预约/候补。
@@ -309,6 +375,9 @@ waitlist.queue_no > 0
 waitlist.status   IN ('WAITING', 'PROMOTED', 'CANCELLED', 'EXPIRED')
 reservation.status IN ('CONFIRMED', 'CANCELLED', 'COMPLETED', 'EXPIRED')
 operation_log.result IN ('SUCCESS', 'FAILURE')
+outbox_event.status  IN ('PENDING', 'SENT', 'DEAD')
+outbox_event.retry_count >= 0
+user_notification.is_read IN (0, 1)
 ```
 
 ### 5.3 查询索引
@@ -345,6 +414,12 @@ operation_log:
   idx_logs_target_time         (target_type, target_id, created_at)
   idx_logs_trace_id            (trace_id)
   idx_logs_request_id          (request_id)
+
+outbox_event:
+  idx_outbox_status_retry      (status, next_retry_at, event_id)
+
+user_notification:
+  idx_notification_user_read_created (user_id, is_read, created_at)
 ```
 
 ## 六、并发与防超卖
@@ -422,11 +497,12 @@ WHERE slot_id = ?
 | 预约 | `CONFIRMED`、`CANCELLED`、`COMPLETED`、`EXPIRED` |
 | 候补 | `WAITING`、`PROMOTED`、`CANCELLED`、`EXPIRED` |
 | 操作日志结果 | `SUCCESS`、`FAILURE` |
+| Outbox 事件状态 | `PENDING`、`SENT`、`DEAD` |
+| 站内通知已读 | `0`（未读）、`1`（已读） |
 
-## 十、已知差异
+## 十、已知差异与优化项
 
 - DDL 没有建立外键约束，表间关系仅由应用层维护。
-- `operation_log` 表没有对应代码。
-- `reservation` 的 `confirmed_at` 字段不存在；`ReservationVO` 中的 `confirmedAt` 恒为 `null`。
-- 管理员侧已提供预约列表、候补列表及管理员取消候补接口；时段汇总报表仍未实现。
-- 候补过期清理由 `WaitlistTask` 调用；测试 profile 会关闭所有定时任务以保证集成测试确定性。
+- 管理员侧已提供用户、分类、资源、时段、预约、候补与审计日志检索接口；时段汇总报表仍未实现。
+- `ReservationTxService.create()` 当前沿用 MySQL 默认 `REPEATABLE READ` 隔离级别；在 50 并发稳态写压测下（见 [testing.md](testing.md)），观测到极低概率（`2 / 141,598 = 0.001%`）的 `uk_reservations_active_key` 相邻键间隙锁死锁，后续可改为与 `cancelReservation` 一致的 `READ_COMMITTED` 并补充死锁重试/错误码映射。
+- `OutboxRelayTask`（每 3 秒）与各状态收敛定时任务通过 `resourceflow.scheduling.enabled` 控制；跑自动化并发测试时应设为 `false`。

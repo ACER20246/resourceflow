@@ -1,5 +1,7 @@
 package com.github.acer20246.resourceflow;
 
+import com.github.acer20246.resourceflow.common.enums.ErrorCode;
+import com.github.acer20246.resourceflow.common.enums.ReservationStatus;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
 import com.github.acer20246.resourceflow.common.redis.ReservationKeys;
 import com.github.acer20246.resourceflow.dto.ReservationDTO;
@@ -124,6 +126,166 @@ class ReservationConcurrencyTest {
         assertExactlyOne(success);
         assertFalse(Boolean.TRUE.equals(redis.hasKey(slotKey())), "降级时不应写抢占锁");
         assertFalse(Boolean.TRUE.equals(redis.hasKey(fullKey())), "降级时不应写已满标记");
+    }
+
+    @RepeatedTest(3)
+    @DisplayName("取消释放名额：候补递补、重复递补与并发抢约同时发生，最终只有 1 笔有效预约")
+    void cancelPromotionAndNewBookingsCompete() throws Exception {
+        long holderUserId = USER_ID_BASE;
+        long waitlistUserId = USER_ID_BASE + 1;
+        int bookerCount = 8;
+
+        // 夹具：A 持有唯一名额，时段已满；B 已在该时段排队。
+        jdbc.update("UPDATE resource_slot SET reserved_count = 1, status = 'FULL' WHERE slot_id = ?", SLOT_ID);
+        jdbc.update("INSERT INTO reservation(user_id, slot_id, request_id, active_key, status, created_at, updated_at) "
+                        + "VALUES (?, ?, 'cancel-race-holder', ?, 'CONFIRMED', NOW(3), NOW(3))",
+                holderUserId, SLOT_ID, String.valueOf(SLOT_ID));
+        Long reservationId = jdbc.queryForObject(
+                "SELECT reservation_id FROM reservation WHERE user_id = ? AND slot_id = ?",
+                Long.class, holderUserId, SLOT_ID);
+        WaitlistVO waiting = waitlistService.joinWaitlist(
+                new WaitlistDTO(SLOT_ID, "cancel-race-wait"), waitlistUserId);
+
+        int participants = bookerCount + 2;
+        CountDownLatch ready = new CountDownLatch(participants);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicReference<Throwable> unexpected = new AtomicReference<>();
+        ExecutorService pool = Executors.newFixedThreadPool(participants);
+        List<Future<Boolean>> bookingFutures = new ArrayList<>(bookerCount);
+
+        try {
+            Future<ReservationVO> cancelFuture = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return reservationService.cancelReservation(reservationId, holderUserId, false);
+            });
+            Future<Boolean> extraPromotionFuture = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return waitlistService.promoteNext(SLOT_ID);
+            });
+
+            for (int i = 0; i < bookerCount; i++) {
+                long bookerUserId = USER_ID_BASE + 2 + i;
+                String requestId = "cancel-race-book-" + i;
+                bookingFutures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        reservationService.createReservation(bookerUserId, dto(requestId));
+                        return true;
+                    } catch (BusinessException e) {
+                        return false;
+                    } catch (Throwable t) {
+                        unexpected.compareAndSet(null, t);
+                        return false;
+                    }
+                }));
+            }
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "并发线程未能全部就位");
+            start.countDown();
+
+            ReservationVO cancelled = cancelFuture.get(60, TimeUnit.SECONDS);
+            Boolean extraPromoted = extraPromotionFuture.get(60, TimeUnit.SECONDS);
+            int bookingSuccess = 0;
+            for (Future<Boolean> future : bookingFutures) {
+                if (Boolean.TRUE.equals(future.get(60, TimeUnit.SECONDS))) {
+                    bookingSuccess++;
+                }
+            }
+
+            if (unexpected.get() != null) {
+                throw new AssertionError("取消与递补竞争中出现非业务异常", unexpected.get());
+            }
+
+            assertEquals(ReservationStatus.CANCELLED, cancelled.getStatus(), "原预约应取消成功");
+
+            // 取消事务内应完成 B 的递补；另一个显式递补线程只能看到队列已被消费。
+            assertFalse(Boolean.TRUE.equals(extraPromoted), "同一候补不应被重复递补");
+            assertEquals(0, bookingSuccess, "名额已被候补递补，新抢约请求不应成功");
+            assertEquals(1, countActiveReservations(), "最终只允许 1 笔 CONFIRMED 预约");
+            assertEquals(1, countReserved(), "名额只允许占用一次");
+
+            Long winnerUserId = jdbc.queryForObject(
+                    "SELECT user_id FROM reservation WHERE slot_id = ? AND status = 'CONFIRMED'",
+                    Long.class, SLOT_ID);
+            assertEquals(waitlistUserId, winnerUserId, "释放出的名额应递补给队首候补用户");
+            assertEquals("WAITLIST:" + waiting.getWaitlistId(), jdbc.queryForObject(
+                    "SELECT request_id FROM reservation WHERE slot_id = ? AND status = 'CONFIRMED'",
+                    String.class, SLOT_ID));
+            assertEquals("PROMOTED", jdbc.queryForObject(
+                    "SELECT status FROM waitlist WHERE waitlist_id = ?", String.class, waiting.getWaitlistId()));
+            assertNull(jdbc.queryForObject(
+                    "SELECT active_key FROM waitlist WHERE waitlist_id = ?", String.class, waiting.getWaitlistId()),
+                    "递补后必须清空候补活跃键，允许用户后续重新排队");
+            assertEquals("FULL", jdbc.queryForObject(
+                    "SELECT status FROM resource_slot WHERE slot_id = ?", String.class, SLOT_ID));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("同一用户不同 requestId 并发预约重叠时段：仅 1 笔成功，另一笔按时间冲突拒绝")
+    void sameUserConcurrentOverlappingSlotsOnlyOneSucceeds() throws Exception {
+        long userId = USER_ID_BASE;
+        long secondSlotId = SLOT_ID + 1;
+        // 两个时段属于同一研修室且时间重叠 [09:00,10:00) 与 [09:30,10:30)。
+        // 同一用户并发请求会先锁时段行、再锁用户行，重叠校验在用户锁之后执行，因此必须串行化。
+        jdbc.update("INSERT INTO resource_slot(slot_id, resource_id, slot_date, start_time, end_time, "
+                        + "booking_capacity, reserved_count, version, status) "
+                        + "VALUES (?, ?, ?, '09:30:00', '10:30:00', 1, 0, 0, 'AVAILABLE')",
+                secondSlotId, RESOURCE_ID, SLOT_DATE);
+
+        List<ReservationDTO> requests = List.of(
+                dto(SLOT_ID, "same-user-overlap-a"),
+                dto(secondSlotId, "same-user-overlap-b"));
+        CountDownLatch ready = new CountDownLatch(requests.size());
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(requests.size());
+        List<Future<BusinessException>> futures = new ArrayList<>(requests.size());
+
+        try {
+            for (ReservationDTO request : requests) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        reservationService.createReservation(userId, request);
+                        return null;
+                    } catch (BusinessException e) {
+                        return e;
+                    }
+                }));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "并发线程未能全部就位");
+            start.countDown();
+
+            int success = 0;
+            List<BusinessException> rejected = new ArrayList<>();
+            for (Future<BusinessException> future : futures) {
+                BusinessException failure = future.get(60, TimeUnit.SECONDS);
+                if (failure == null) {
+                    success++;
+                } else {
+                    rejected.add(failure);
+                }
+            }
+
+            assertEquals(1, success, "同一用户重叠时段只允许成功 1 笔");
+            assertEquals(1, rejected.size(), "另一笔必须被业务规则拒绝");
+            assertEquals(ErrorCode.RESERVATION_OVERLAP, rejected.getFirst().getCode(),
+                    "第二笔应在用户行锁之后被时间重叠校验拦截");
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM reservation WHERE user_id = ? AND status = 'CONFIRMED'",
+                    Integer.class, userId), "数据库中该用户只能有 1 笔有效预约");
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT SUM(reserved_count) FROM resource_slot WHERE slot_id IN (?, ?)",
+                    Integer.class, SLOT_ID, secondSlotId), "两个重叠时段合计只能占用 1 个名额");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test
@@ -406,9 +568,13 @@ class ReservationConcurrencyTest {
     // ── 环境 ─────────────────────────────────────────────────────
 
     private ReservationDTO dto(String requestId) {
+        return dto(SLOT_ID, requestId);
+    }
+
+    private ReservationDTO dto(long slotId, String requestId) {
         return ReservationDTO.builder()
                 .resourceId(RESOURCE_ID)
-                .slotId(SLOT_ID)
+                .slotId(slotId)
                 .requestId(requestId)
                 .build();
     }

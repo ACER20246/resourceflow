@@ -17,16 +17,14 @@ import com.github.acer20246.resourceflow.vo.ResourceVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * 研修室资源服务实现。
- *
- * <p>新增和修改会校验分类存在；删除为逻辑停用，保留历史预约关联，已有预约由定时任务自然收敛。</p>
- */
+/** 研修室资源服务实现（删除为逻辑停用，保留历史预约关联）。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
@@ -48,12 +46,7 @@ public class ResourceServiceImpl implements ResourceService {
         return new PageResult<>(records, page.getCurrent(), page.getSize(), resultPage.getTotal());
     }
 
-    /**
-     * 将 Resource 对象转换为 ResourceVO 对象，并补充分类名称。
-     *
-     * @param resource Resource 对象
-     * @return ResourceVO 对象
-     */
+    /** 将 Resource 转换为 ResourceVO，并补充分类名称。 */
     private ResourceVO convertToResourceVO(Resource resource) {
         ResourceVO resourceVO = new ResourceVO();
         BeanUtils.copyProperties(resource, resourceVO);
@@ -66,12 +59,9 @@ public class ResourceServiceImpl implements ResourceService {
         return resourceVO;
     }
 
-    /**
-     * 新增资源，新资源默认启用。
-     *
-     * @param resourceDTO 资源信息
-     */
+    /** 新增资源，默认启用。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void addResource(ResourceDTO resourceDTO) {
         log.info("新增资源：{}", resourceDTO);
         validateResource(resourceDTO);
@@ -81,16 +71,16 @@ public class ResourceServiceImpl implements ResourceService {
         resource.setCreatedAt(LocalDateTime.now());
         resource.setUpdatedAt(LocalDateTime.now());
         resource.setStatus(Status.ENABLED);
-        resourceMapper.insert(resource);
+        try {
+            resourceMapper.insert(resource);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.RESOURCE_ALREADY_EXISTS);
+        }
     }
 
-    /**
-     * 更新资源信息。
-     *
-     * @param resourceId  资源 ID
-     * @param resourceDTO 新的资源信息
-     */
+    /** 更新资源信息。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateResource(Long resourceId, ResourceDTO resourceDTO) {
 
         Resource resource = resourceMapper.selectById(resourceId);
@@ -101,14 +91,16 @@ public class ResourceServiceImpl implements ResourceService {
         validateCategoryId(resourceDTO.getCategoryId());
         BeanUtils.copyProperties(resourceDTO, resource);
         resource.setUpdatedAt(LocalDateTime.now());
-        resourceMapper.updateById(resource);
+        try {
+            resourceMapper.updateById(resource);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.RESOURCE_ALREADY_EXISTS);
+        }
     }
 
-    /**
-     * 逻辑删除（停用）资源，保留历史预约关联，已有预约由定时任务自然收敛。
-     * @param resourceId 资源 ID
-     */
+    /** 逻辑停用资源，保留历史预约关联。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteResource(Long resourceId) {
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
@@ -119,12 +111,7 @@ public class ResourceServiceImpl implements ResourceService {
         resourceMapper.updateById(resource);
     }
 
-    /**
-     * 查询资源详情。
-     *
-     * @param resourceId 资源 ID
-     * @return 资源详情
-     */
+    /** 查询资源详情。 */
     @Override
     public ResourceVO getResource(Long resourceId) {
         log.info("查询资源详情：{}", resourceId);
@@ -138,13 +125,9 @@ public class ResourceServiceImpl implements ResourceService {
         return convertToResourceVO(resource);
     }
 
-    /**
-     * 修改资源启用状态，状态字符串不合法时拒绝。
-     *
-     * @param resourceId 资源 ID
-     * @param status     目标状态字符串
-     */
+    /** 修改资源启用状态。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void changeResourceStatus(Long resourceId, String status) {
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null) {
@@ -161,11 +144,7 @@ public class ResourceServiceImpl implements ResourceService {
         resourceMapper.updateById(resource);
     }
 
-    /**
-     * 验证资源请求字段是否合法。
-     *
-     * @param dto 资源请求
-     */
+    /** 验证资源请求字段是否合法。 */
     private void validateResource(ResourceDTO dto) {
         if (dto == null) {
             throw new BusinessException("资源请求不能为空");
@@ -184,13 +163,9 @@ public class ResourceServiceImpl implements ResourceService {
         }
     }
 
-    /**
-     * 校验分类是否存在。
-     *
-     * @param CategoryId 分类 ID
-     */
-    private void validateCategoryId(Long CategoryId) {
-        Category category = categoryMapper.selectById(CategoryId);
+    /** 校验分类是否存在。 */
+    private void validateCategoryId(Long categoryId) {
+        Category category = categoryMapper.lockSharedById(categoryId);
         if (category == null) {
             throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
         }

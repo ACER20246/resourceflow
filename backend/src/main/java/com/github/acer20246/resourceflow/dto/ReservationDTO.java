@@ -11,11 +11,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/**
- * 创建预约请求参数。
- *
- * <p>{@code requestId} 用于幂等：同一用户重复提交相同 requestId 只会生成一笔预约。</p>
- */
+/** 创建预约请求参数（{@code requestId} 用于幂等）。 */
 @Schema(description = "创建预约请求")
 @Data
 @Builder

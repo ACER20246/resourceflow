@@ -101,6 +101,7 @@ CREATE TABLE `waitlist` (
                             KEY `idx_waitlists_resource_slot_status_queue` (`resource_id`,`slot_id`,`status`,`queue_no`,`created_at`),
                             KEY `idx_waitlists_slot_status_queue` (`slot_id`,`status`,`queue_no`,`created_at`),
                             KEY `idx_waitlists_user_status_created` (`user_id`,`status`,`created_at`),
+                            KEY `idx_waitlists_status_slot` (`status`,`slot_id`),
                             CONSTRAINT `ck_waitlists_queue_no` CHECK ((`queue_no` > 0)),
                             CONSTRAINT `ck_waitlists_status` CHECK ((`status` in (_utf8mb4'WAITING',_utf8mb4'PROMOTED',_utf8mb4'CANCELLED',_utf8mb4'EXPIRED')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='研修室候补队列表';
@@ -159,3 +160,34 @@ CREATE TABLE `operation_log` (
                                  CONSTRAINT `ck_logs_result` CHECK ((`result` in (_utf8mb4'SUCCESS',_utf8mb4'FAILURE')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统操作日志表';
 
+CREATE TABLE `outbox_event` (
+                                `event_id` bigint NOT NULL AUTO_INCREMENT COMMENT '事件 ID',
+                                `event_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '业务幂等键，如 WAITLIST_PROMOTED:101',
+                                `event_type` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '事件类型，如 WAITLIST_PROMOTED / RESERVATION_EXPIRED',
+                                `payload` json NOT NULL COMMENT '通知快照：接收人、研修室、时段、预约 ID，可附带 traceId',
+                                `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING / SENT / DEAD',
+                                `retry_count` int NOT NULL DEFAULT 0 COMMENT '已重试次数',
+                                `next_retry_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '下次重试时间',
+                                `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+                                `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+                                PRIMARY KEY (`event_id`),
+                                UNIQUE KEY `uk_outbox_event_key` (`event_key`),
+                                KEY `idx_outbox_status_retry` (`status`, `next_retry_at`, `event_id`),
+                                CONSTRAINT `ck_outbox_status` CHECK (`status` IN ('PENDING', 'SENT', 'DEAD')),
+                                CONSTRAINT `ck_outbox_retry_count` CHECK (`retry_count` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='本地消息表 Outbox';
+
+CREATE TABLE `user_notification` (
+                                     `notification_id` bigint NOT NULL AUTO_INCREMENT COMMENT '通知 ID',
+                                     `user_id` bigint NOT NULL COMMENT '接收用户 ID',
+                                     `event_key` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '消费端幂等键，复用 outbox_event.event_key',
+                                     `type` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '通知类型：WAITLIST_PROMOTED / RESERVATION_EXPIRED',
+                                     `title` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '通知标题',
+                                     `content` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '通知正文',
+                                     `is_read` tinyint NOT NULL DEFAULT 0 COMMENT '是否已读：0 未读 / 1 已读',
+                                     `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+                                     PRIMARY KEY (`notification_id`),
+                                     UNIQUE KEY `uk_notification_event_key` (`event_key`),
+                                     KEY `idx_notification_user_read_created` (`user_id`, `is_read`, `created_at`),
+                                     CONSTRAINT `ck_notification_is_read` CHECK (`is_read` IN (0, 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户站内通知';

@@ -14,47 +14,35 @@ import org.apache.ibatis.annotations.Update;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.List;
 
-/**
- * 候补队列数据访问接口，对应 {@code waitlist} 表。
- *
- * <p>候补仅在时间段满员时产生，按加入顺序排队；同一用户对同一时间段最多只能有一条
- * 活跃候补，由唯一索引 {@code uk_waitlists_active_key} 在物理层保证。</p>
- */
+/** 候补队列数据访问接口（{@code waitlist} 表，{@code uk_waitlists_active_key} 保证同用户同时段至多一条活跃候补）。 */
 @Mapper
 public interface WaitlistMapper extends BaseMapper<Waitlist> {
     /**
-     * 查询指定时间段的下一个候补序号。
+     * 查询指定时段的下一个候补序号（FOR UPDATE），并发写入由唯一索引兜底。
      *
-     * <p>SQL 追加 {@code FOR UPDATE}，需在事务中调用；同一时段序号不重复最终由唯一索引
-     * {@code uk_waitlists_slot_queue} 兜底。该时间段暂无候补时返回 1。</p>
-     *
-     * @param slotId 时间段 ID
-     * @return 下一个可用候补序号（从 1 开始）
+     * @param slotId 时段 ID
+     * @return 当前最大候补序号加一；该时段尚无候补时返回 {@code 1}
      */
     @Select("SELECT COALESCE(MAX(queue_no), 0) + 1 FROM waitlist WHERE slot_id =#{slotId} FOR UPDATE")
     int selectMaxQueueNo(Long slotId);
 
     /**
-     * 查询指定时间段排队最靠前的等待中候补，并锁定该行。
+     * 查询并排他锁定指定时段队首的 WAITING 候补，按候补序号及创建时间升序确定队首。
      *
-     * <p>按候补序号、加入时间升序取第一条，用于名额释放后的递补。</p>
-     *
-     * @param slotId 时间段 ID
-     * @return 队首候补；没有等待中的候补时返回 null
+     * @param slotId 时段 ID
+     * @return 队首候补；无等待中的候补时返回 {@code null}
      */
     Waitlist selectFirstWaitingBySlotId(Long slotId);
 
     /**
-     * 将等待中的候补置为指定终态（如 EXPIRED），同时清空活跃键以释放唯一索引。
-     *
-     * <p>更新条件包含 {@code status = 'WAITING'}，重复调用或状态已被并发修改时影响行数为 0，
-     * 可用于幂等处理。</p>
+     * 将指定 WAITING 候补条件更新为目标状态并清空 {@code active_key}。
      *
      * @param waitlistId 候补记录 ID
-     * @param status     目标状态
-     * @param now        当前时间，写入 updated_at
-     * @return 影响行数，0 表示记录不存在或已不是 WAITING
+     * @param status 要写入的候补状态
+     * @param now 记录更新时间
+     * @return 受影响行数；{@code 0} 表示记录不存在或已不处于 WAITING 状态
      */
     @Update("""
         UPDATE waitlist SET status = #{status},updated_at = #{now}, active_key = null
@@ -65,60 +53,62 @@ public interface WaitlistMapper extends BaseMapper<Waitlist> {
                     @Param("now") LocalDateTime now);
 
     /**
-     * 取消候补：仅允许 WAITING 状态，同时原子清空 active_key。
+     * 将指定 WAITING 候补条件更新为 CANCELLED，记录取消时间并清空 {@code active_key}。
      *
-     * <p>不能用 {@code updateById} 代替：MyBatis-Plus 默认忽略 null 字段，
-     * 把 activeKey 置为 null 后不会写库，唯一键 {@code uk_waitlists_active_key}
-     * 会一直占用，用户取消后无法再次加入同一时段。</p>
+     * <p>不能使用默认忽略 {@code null} 字段的 updateById，否则无法释放活跃候补唯一键。</p>
      *
      * @param waitlistId 候补记录 ID
-     * @param userId     用户 ID，用于校验归属
-     * @param now        当前时间
-     * @return 影响行数，0 表示记录不存在、不属于该用户或状态已不是 WAITING
+     * @param userId 用户 ID；为 {@code null} 时不按用户过滤
+     * @param now 取消时间及记录更新时间
+     * @return 受影响行数；{@code 0} 表示记录不存在、用户不匹配或已不处于 WAITING 状态
      */
     int cancelWaiting(@Param("waitlistId") Long waitlistId,
                       @Param("userId") Long userId,
                       @Param("now") LocalDateTime now);
 
     /**
-     * 递补成功：仅允许 WAITING 状态，同时原子清空 active_key 并记录递补时间。
+     * 将指定 WAITING 候补条件更新为 PROMOTED，记录递补时间并清空 {@code active_key}。
      *
      * @param waitlistId 候补记录 ID
-     * @param now        当前时间
-     * @return 影响行数，0 表示状态已被并发修改
+     * @param now 递补时间及记录更新时间
+     * @return 受影响行数；{@code 0} 表示记录不存在或已不处于 WAITING 状态
      */
     int markPromoted(@Param("waitlistId") Long waitlistId,
                      @Param("now") LocalDateTime now);
 
     /**
-     * 批量过期：将关联时段的开始时间已到（含）的等待中候补置为 EXPIRED，
-     * 同时清空 active_key 释放唯一键，避免过期记录永久占用用户的候补资格。
+     * 分批查询关联时段已开始的 WAITING 候补 ID。
      *
-     * <p>以时段开始时间为截止点，而不是时段结束时间；单条 UPDATE 完成全量处理。</p>
-     *
-     * @param today   当前日期
-     * @param nowTime 当前时刻，用于判断当天时段是否已开始
-     * @param now     当前时间，写入 updated_at
-     * @return 影响行数
+     * @param today 当前日期
+     * @param nowTime 当前时间；当日开始时间早于或等于该值的时段会被纳入查询
+     * @param limit 本批最多返回的记录数
+     * @return 按候补 ID 升序排列的过期候补 ID；无匹配记录时返回空列表
      */
-    int expireWaitingBefore(@Param("today") LocalDate today,
-                            @Param("nowTime") LocalTime nowTime,
-                            @Param("now") LocalDateTime now);
+    List<Long> selectExpiredWaitingIds(@Param("today") LocalDate today,
+                                       @Param("nowTime") LocalTime nowTime,
+                                       @Param("limit") int limit);
 
     /**
-     * 分页查询候补列表，关联时间段、研修室和用户信息。
+     * 按 ID 批量将仍处于 WAITING 状态的候补置为 EXPIRED，并清空 {@code active_key}。
      *
-     * <p>各筛选条件为空时忽略该条件；{@code userId} 与 {@code studentNumber} 都为空时
-     * 表示管理端查询全部，用户端固定传入当前用户 ID。结果按创建时间倒序排列。</p>
+     * @param ids 待过期的候补记录 ID 列表
+     * @param now 记录更新时间
+     * @return 实际更新的候补记录数
+     */
+    int expireByIds(@Param("ids") List<Long> ids,
+                    @Param("now") LocalDateTime now);
+
+    /**
+     * 分页查询候补列表，关联时段、研修室和用户信息，按创建时间及候补 ID 倒序排列。
      *
-     * @param page          分页参数
-     * @param userId        用户 ID，为空时不限制
-     * @param status        候补状态，为空时不限制
-     * @param resourceName  研修室名称，模糊匹配
-     * @param studentNumber 学号或工号，精确匹配
-     * @param from          创建时间下界（含）
-     * @param to            创建时间上界（不含）
-     * @return 候补分页结果
+     * @param page 分页参数及结果承载对象
+     * @param userId 用户 ID；为 {@code null} 时不按用户过滤
+     * @param status 候补状态；为 {@code null} 时不按状态过滤
+     * @param resourceName 研修室名称模糊查询关键字；为 {@code null} 或空串时不按名称过滤
+     * @param studentNumber 学号；为 {@code null} 或空串时不按学号过滤
+     * @param from 创建时间下界（含）；为 {@code null} 时不限制下界
+     * @param to 创建时间上界（不含）；为 {@code null} 时不限制上界
+     * @return 候补详情分页结果
      */
     IPage<WaitListDetailVO> getWaitList(
             Page<WaitListDetailVO> page,
@@ -130,10 +120,10 @@ public interface WaitlistMapper extends BaseMapper<Waitlist> {
             @Param("to") LocalDateTime to);
 
     /**
-     * 查询候补详情。
+     * 查询候补详情，并关联时段、研修室和用户信息。
      *
      * @param waitlistId 候补记录 ID
-     * @return 候补详情，若不存在则返回 null
+     * @return 候补详情；不存在时返回 {@code null}
      */
     WaitListDetailVO getWaitlistDetails(Long waitlistId);
 }

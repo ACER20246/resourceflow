@@ -73,4 +73,20 @@ class JwtUtilsTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("token 为空");
     }
+
+    @Test
+    @DisplayName("启动校验：空密钥、过短密钥及历史默认密钥均应拒绝启动")
+    void validateSecretRejectsWeakOrDefaultKeys() {
+        ReflectionTestUtils.setField(jwtUtils, "secretKey", "");
+        assertThatThrownBy(() -> jwtUtils.validateSecret()).isInstanceOf(IllegalStateException.class);
+
+        ReflectionTestUtils.setField(jwtUtils, "secretKey", "too-short-secret");
+        assertThatThrownBy(() -> jwtUtils.validateSecret()).isInstanceOf(IllegalStateException.class);
+
+        ReflectionTestUtils.setField(jwtUtils, "secretKey", "default_32byte_key_1234567890123456");
+        assertThatThrownBy(() -> jwtUtils.validateSecret()).isInstanceOf(IllegalStateException.class);
+
+        ReflectionTestUtils.setField(jwtUtils, "secretKey", SECRET_KEY);
+        jwtUtils.validateSecret();
+    }
 }
