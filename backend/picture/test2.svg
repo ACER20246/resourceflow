@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="380" viewBox="0 0 920 380" font-family="system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif">
+<rect width="920" height="380" fill="#f8fafc"/>
+<rect x="20" y="16" width="880" height="348" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+<text x="40" y="46" font-size="17" font-weight="700" fill="#0f172a">场景 2：创建 → 取消稳态闭环 TPS 曲线（50 并发，剔除前 15s）</text>
+<line x1="680" y1="40" x2="704" y2="40" stroke="#2563eb" stroke-width="2.5"/>
+<text x="710" y="44" font-size="12" fill="#334155">创建预约</text>
+<line x1="782" y1="40" x2="806" y2="40" stroke="#10b981" stroke-width="2.5"/>
+<text x="812" y="44" font-size="12" fill="#334155">取消预约</text>
+<line x1="64" y1="332.0" x2="892" y2="332.0" stroke="#f1f5f9"/>
+<text x="56" y="336.0" font-size="10" text-anchor="end" fill="#64748b">0</text>
+<line x1="64" y1="280.0" x2="892" y2="280.0" stroke="#f1f5f9"/>
+<text x="56" y="284.0" font-size="10" text-anchor="end" fill="#64748b">162</text>
+<line x1="64" y1="228.0" x2="892" y2="228.0" stroke="#f1f5f9"/>
+<text x="56" y="232.0" font-size="10" text-anchor="end" fill="#64748b">324</text>
+<line x1="64" y1="176.0" x2="892" y2="176.0" stroke="#f1f5f9"/>
+<text x="56" y="180.0" font-size="10" text-anchor="end" fill="#64748b">485</text>
+<line x1="64" y1="124.0" x2="892" y2="124.0" stroke="#f1f5f9"/>
+<text x="56" y="128.0" font-size="10" text-anchor="end" fill="#64748b">647</text>
+<line x1="64" y1="72.0" x2="892" y2="72.0" stroke="#f1f5f9"/>
+<text x="56" y="76.0" font-size="10" text-anchor="end" fill="#64748b">809</text>
+<text x="64.0" y="350" font-size="10" text-anchor="middle" fill="#64748b">20s</text>
+<text x="152.7" y="350" font-size="10" text-anchor="middle" fill="#64748b">50s</text>
+<text x="241.4" y="350" font-size="10" text-anchor="middle" fill="#64748b">80s</text>
+<text x="330.1" y="350" font-size="10" text-anchor="middle" fill="#64748b">110s</text>
+<text x="418.9" y="350" font-size="10" text-anchor="middle" fill="#64748b">140s</text>
+<text x="507.6" y="350" font-size="10" text-anchor="middle" fill="#64748b">170s</text>
+<text x="596.3" y="350" font-size="10" text-anchor="middle" fill="#64748b">200s</text>
+<text x="685.0" y="350" font-size="10" text-anchor="middle" fill="#64748b">230s</text>
+<text x="773.7" y="350" font-size="10" text-anchor="middle" fill="#64748b">260s</text>
+<text x="862.4" y="350" font-size="10" text-anchor="middle" fill="#64748b">290s</text>
+<polyline fill="none" stroke="#2563eb" stroke-width="2" points="64.0,171.3 78.8,163.2 93.6,120.2 108.4,129.4 123.1,126.4 137.9,115.9 152.7,105.9 167.5,107.5 182.3,252.6 197.1,295.4 211.9,293.6 226.6,291.7 241.4,281.6 256.2,285.2 271.0,286.6 285.8,145.2 300.6,117.8 315.4,117.0 330.1,116.1 344.9,115.6 359.7,121.4 374.5,138.0 389.3,136.1 404.1,292.1 418.9,121.5 433.6,153.1 448.4,135.3 463.2,121.0 478.0,136.8 492.8,123.6 507.6,123.7 522.4,114.7 537.1,124.2 551.9,115.8 566.7,116.5 581.5,118.8 596.3,110.9 611.1,114.3 625.9,134.6 640.6,292.8 655.4,286.5 670.2,292.4 685.0,287.5 699.8,278.3 714.6,285.2 729.4,259.1 744.1,115.7 758.9,127.5 773.7,117.7 788.5,115.8 803.3,118.8 818.1,114.1 832.9,121.1 847.6,120.3 862.4,125.2 877.2,276.8 892.0,298.6"/>
+<polyline fill="none" stroke="#10b981" stroke-width="2" stroke-dasharray="5,3" points="64.0,171.6 78.8,163.2 93.6,120.1 108.4,129.3 123.1,126.9 137.9,115.4 152.7,106.1 167.5,107.0 182.3,253.2 197.1,295.0 211.9,294.1 226.6,291.0 241.4,281.9 256.2,284.8 271.0,286.5 285.8,145.4 300.6,118.2 315.4,116.8 330.1,116.4 344.9,115.4 359.7,121.6 374.5,137.4 389.3,136.1 404.1,292.6 418.9,121.5 433.6,153.2 448.4,135.2 463.2,120.9 478.0,137.1 492.8,123.5 507.6,123.7 522.4,114.8 537.1,123.5 551.9,116.2 566.7,116.5 581.5,119.0 596.3,110.5 611.1,114.3 625.9,134.9 640.6,292.6 655.4,286.4 670.2,292.6 685.0,287.3 699.8,278.6 714.6,285.1 729.4,259.1 744.1,115.4 758.9,128.0 773.7,117.9 788.5,115.7 803.3,118.3 818.1,114.8 832.9,120.8 847.6,120.7 862.4,125.0 877.2,276.3 892.0,299.2"/>
+<text x="478.0" y="358" font-size="11" text-anchor="middle" fill="#475569">压测时间（秒）</text>
+</svg>
