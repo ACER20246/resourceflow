@@ -26,12 +26,16 @@ export async function getUserInfoApi() {
 }
 
 export interface UpdateUserInfoParams {
-  email: string;
-  phone: string;
-  studentNumber: string;
+  email?: string;
+  phone?: string;
 }
 
 /** 修改当前登录用户资料，用户身份由后端认证上下文获取。 */
 export async function updateUserInfoApi(data: UpdateUserInfoParams) {
   return requestClient.request<boolean>('/users/me', { data, method: 'PATCH' });
+}
+
+/** 注销当前登录用户账号（逻辑停用并使旧令牌失效）。 */
+export async function deleteCurrentUserApi() {
+  return requestClient.delete<boolean>('/users/me');
 }

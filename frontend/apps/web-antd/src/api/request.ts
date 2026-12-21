@@ -90,10 +90,14 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
       doRefreshToken,
       enableRefreshToken: preferences.app.enableRefreshToken,
       formatToken,
-      // 登录失败和登出失效直接返回原错误；否则 401 会再次调用 logout 形成递归。
+      // 登录失败、注册失败和登出失效直接返回原错误；否则 401 会再次调用 logout 形成递归。
       shouldReAuthenticate: (error) => {
         const url = error?.config?.url;
-        return url !== '/auth/login' && url !== '/auth/logout';
+        return (
+          url !== '/auth/login' &&
+          url !== '/auth/register' &&
+          url !== '/auth/logout'
+        );
       },
     }),
   );

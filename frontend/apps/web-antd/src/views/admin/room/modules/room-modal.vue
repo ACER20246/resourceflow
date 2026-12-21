@@ -8,7 +8,7 @@ import { useVbenModal } from '@vben/common-ui';
 import { message } from 'ant-design-vue';
 
 import { createRoomApi, getCategoriesApi, updateRoomApi } from '#/api';
-import { useVbenForm } from '#/adapter/form';
+import { useVbenForm, z } from '#/adapter/form';
 
 const emit = defineEmits<{
   (e: 'success'): void;
@@ -28,12 +28,16 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Input',
       componentProps: {
-        maxlength: 50,
+        maxlength: 16,
         placeholder: '如：A101 启思研讨室',
       },
       fieldName: 'name',
       label: '研修室名称',
-      rules: 'required',
+      rules: z
+        .string()
+        .trim()
+        .min(1, { message: '请输入研修室名称' })
+        .max(16, { message: '资源名称长度不能超过 16 个字符' }),
     },
     {
       component: 'Select',
@@ -48,12 +52,16 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Input',
       componentProps: {
-        maxlength: 100,
+        maxlength: 64,
         placeholder: '如：图书馆 1 楼东区 A101',
       },
       fieldName: 'location',
       label: '物理位置',
-      rules: 'required',
+      rules: z
+        .string()
+        .trim()
+        .min(1, { message: '请输入物理位置' })
+        .max(64, { message: '资源位置长度不能超过 64 个字符' }),
     },
     {
       component: 'InputNumber',
@@ -69,13 +77,18 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Textarea',
       componentProps: {
-        maxlength: 200,
+        maxlength: 100,
         placeholder: '介绍房间硬件配置，如无尘黑板、会议投屏等',
         rows: 3,
         showCount: true,
       },
       fieldName: 'description',
       label: '设施配置描述',
+      rules: z
+        .string()
+        .max(100, { message: '资源说明长度不能超过 100 个字符' })
+        .optional()
+        .or(z.literal('')),
     },
   ],
   showDefaultActions: false,
@@ -118,8 +131,8 @@ const [Modal, modalApi] = useVbenModal({
       }
       modalApi.close();
       emit('success');
-    } catch (err: unknown) {
-      message.error((err as Error)?.message || '保存失败');
+    } catch {
+      // 错误提示由全局响应拦截器统一处理
     } finally {
       modalApi.setState({ confirmLoading: false });
     }

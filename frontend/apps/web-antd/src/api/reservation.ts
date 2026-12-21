@@ -74,6 +74,17 @@ export async function cancelReservationApi(
 }
 
 /**
+ * 主动完成个人预约
+ */
+export async function completeReservationApi(
+  reservationId: number,
+): Promise<ReservationItem> {
+  return requestClient.post<ReservationItem>(
+    `/reservations/${reservationId}/complete`,
+  );
+}
+
+/**
  * 预约签到打卡
  */
 export async function checkInReservationApi(
@@ -111,4 +122,20 @@ export async function adminCancelReservationApi(
   reservationId: number,
 ): Promise<ReservationItem> {
   return requestClient.post<ReservationItem>(`/admin/reservations/${reservationId}/cancel`);
+}
+
+/**
+ * 管理员：修改预约状态（仅支持 CANCELLED 或 COMPLETED）
+ */
+export async function adminUpdateReservationStatusApi(
+  reservationId: number,
+  status: 'CANCELLED' | 'COMPLETED',
+): Promise<ReservationItem> {
+  return requestClient.request<ReservationItem>(
+    `/admin/reservations/${reservationId}/status`,
+    {
+      method: 'PATCH',
+      params: { status },
+    },
+  );
 }

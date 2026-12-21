@@ -73,8 +73,8 @@ async function handleToggleStatus() {
     message.success(newStatus === 'ENABLED' ? '用户账号已启用' : '用户账号已禁用');
     user.value.status = newStatus;
     emit('reload');
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '操作失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -98,8 +98,8 @@ async function handleToggleRole() {
     user.value.role = newRole;
     user.value.roles = [newRole];
     emit('reload');
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '角色切换失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { NotificationItem } from '@vben/layouts';
 
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { AuthenticationLoginExpiredModal } from '@vben/common-ui';
@@ -15,38 +15,51 @@ import {
 import { preferences, usePreferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 
+import {
+  getMyNotificationsApi,
+  getUnreadNotificationCountApi,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
+} from '#/api';
 import { useAuthStore } from '#/store';
 import LoginForm from '#/views/_core/authentication/login.vue';
 
-const notifications = ref<NotificationItem[]>([
-  {
-    id: 1,
-    avatar: 'https://avatar.vercel.sh/1',
-    date: '10分钟前',
-    isRead: false,
-    message: '您预约的 A101 启思研讨室将在 15 分钟后开始，请提前到场完成签到。',
-    title: '预约即将开始提醒',
-    link: '/reservation/list',
-  },
-  {
-    id: 2,
-    avatar: 'https://avatar.vercel.sh/2',
-    date: '1小时前',
-    isRead: false,
-    message: '您候补的 B201 博雅会议厅（今日 14:00-16:00）已递补成功，已为您锁定名额。',
-    title: '候补递补成功通知',
-    link: '/reservation/waitlist',
-  },
-  {
-    id: 3,
-    avatar: 'https://avatar.vercel.sh/3',
-    date: '昨天',
-    isRead: true,
-    message: '图书馆 4 楼部分研讨间已完成设备升级，支持 4K 无线投屏与智能降噪。',
-    title: '空间维护与服务通知',
-    link: '/room/browse',
-  },
-]);
+const notifications = ref<NotificationItem[]>([]);
+const unreadCount = ref(0);
+let notificationTimer: ReturnType<typeof setInterval> | null = null;
+
+function resolveNotificationLink(type?: string) {
+  if (type === 'WAITLIST_PROMOTED') return '/reservation/waitlist';
+  if (type === 'RESERVATION_EXPIRED') return '/reservation/list';
+  return '/notifications/index';
+}
+
+function formatNotificationTime(value?: string) {
+  if (!value) return '';
+  return value.replace('T', ' ').slice(0, 16);
+}
+
+async function loadNotifications() {
+  if (!accessStore.accessToken) return;
+  try {
+    const [pageRes, count] = await Promise.all([
+      getMyNotificationsApi({ page: 1, pageSize: 10 }),
+      getUnreadNotificationCountApi(),
+    ]);
+    unreadCount.value = count ?? 0;
+    notifications.value = (pageRes.records || []).map((item) => ({
+      id: item.notificationId,
+      avatar: preferences.app.defaultAvatar,
+      date: formatNotificationTime(item.createdAt),
+      isRead: item.isRead === 1,
+      link: resolveNotificationLink(item.type),
+      message: item.content,
+      title: item.title,
+    }));
+  } catch {
+    // 静默忽略轮询失败，避免打断用户操作
+  }
+}
 
 const router = useRouter();
 const userStore = useUserStore();
@@ -54,8 +67,8 @@ const authStore = useAuthStore();
 const accessStore = useAccessStore();
 const { destroyWatermark, updateWatermark } = useWatermark();
 const { isDark } = usePreferences();
-const showDot = computed(() =>
-  notifications.value.some((item) => !item.isRead),
+const showDot = computed(
+  () => unreadCount.value > 0 || notifications.value.some((item) => !item.isRead),
 );
 
 const menus = computed(() => [
@@ -66,50 +79,96 @@ const menus = computed(() => [
     icon: 'lucide:user',
     text: '个人中心',
   },
-  {
-    handler: () => {
-      router.push('/settings');
-    },
-    icon: 'lucide:settings',
-    text: '偏好设置',
-  },
 ]);
 
 const avatar = computed(() => {
   return userStore.userInfo?.avatar ?? preferences.app.defaultAvatar;
 });
 
+const isAdmin = computed(() => {
+  const role = (userStore.userInfo as { role?: string } | null)?.role;
+  const roles = [
+    ...(userStore.userRoles || []),
+    ...(userStore.userInfo?.roles || []),
+    ...(role ? [role] : []),
+  ];
+  return roles.some((r) => ['ADMIN', 'SUPER'].includes(String(r).toUpperCase()));
+});
+
+const userDescription = computed(() => {
+  const email = (userStore.userInfo as { email?: null | string } | null)?.email;
+  return email || userStore.userInfo?.username || '校园认证用户';
+});
+
 async function handleLogout() {
   await authStore.logout(false);
 }
 
-function handleNoticeClear() {
-  notifications.value = [];
-}
-
-function markRead(id: number | string) {
-  const item = notifications.value.find((item) => item.id === id);
-  if (item) {
-    item.isRead = true;
+async function handleNoticeClear() {
+  try {
+    await markAllNotificationsReadApi();
+    unreadCount.value = 0;
+    await loadNotifications();
+  } catch {
+    // 全局拦截器处理错误提示
   }
 }
 
-function remove(id: number | string) {
+async function markRead(id: number | string) {
+  const numericId = Number(id);
+  const item = notifications.value.find((item) => item.id === id);
+  if (!item || item.isRead || Number.isNaN(numericId)) return;
+  try {
+    await markNotificationReadApi(numericId);
+    item.isRead = true;
+    unreadCount.value = Math.max(0, unreadCount.value - 1);
+  } catch {
+    // 全局拦截器处理错误提示
+  }
+}
+
+async function remove(id: number | string) {
+  await markRead(id);
   notifications.value = notifications.value.filter((item) => item.id !== id);
 }
 
-function handleMakeAll() {
-  notifications.value.forEach((item) => (item.isRead = true));
+async function handleMakeAll() {
+  try {
+    await markAllNotificationsReadApi();
+    notifications.value.forEach((item) => (item.isRead = true));
+    unreadCount.value = 0;
+  } catch {
+    // 全局拦截器处理错误提示
+  }
 }
 
-const viewAll = () => {};
+const viewAll = () => {
+  router.push('/notifications/index');
+};
 
-const handleClick = (item: NotificationItem) => {
+const handleClick = async (item: NotificationItem) => {
+  if (item.id && !item.isRead) {
+    await markRead(item.id);
+  }
   // 如果通知项有链接，点击时跳转
   if (item.link) {
     navigateTo(item.link, item.query, item.state);
   }
 };
+
+onMounted(() => {
+  loadNotifications();
+  notificationTimer = setInterval(() => {
+    loadNotifications();
+  }, 30_000);
+});
+
+onBeforeUnmount(() => {
+  if (notificationTimer) {
+    clearInterval(notificationTimer);
+    notificationTimer = null;
+  }
+});
 
 function navigateTo(
   link: string,
@@ -181,8 +240,8 @@ watch(
         :avatar
         :menus
         :text="userStore.userInfo?.realName || userStore.userInfo?.username"
-        :description="userStore.userInfo?.username ? userStore.userInfo.username + '@student.edu.cn' : '校园认证用户'"
-        :tag-text="(userStore.userRoles || userStore.userInfo?.roles || []).includes('admin') || (userStore.userRoles || userStore.userInfo?.roles || []).includes('super') ? '管理员' : '普通用户'"
+        :description="userDescription"
+        :tag-text="isAdmin ? '管理员' : '普通用户'"
         @clear-preferences-and-logout="handleLogout"
         @logout="handleLogout"
       />

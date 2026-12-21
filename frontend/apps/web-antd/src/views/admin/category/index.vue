@@ -211,8 +211,8 @@ async function handleToggleStatus(categoryId: number, status: StatusEnum) {
     await updateCategoryStatusApi(categoryId, status);
     message.success(status === 'ENABLED' ? '分类已启用' : '分类已禁用');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '操作失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -221,8 +221,8 @@ async function handleDelete(categoryId: number) {
     await deleteCategoryApi(categoryId);
     message.success('分类已删除');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '删除失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>

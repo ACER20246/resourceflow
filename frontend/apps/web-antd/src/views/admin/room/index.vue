@@ -246,8 +246,8 @@ async function handleToggleStatus(resourceId: number, status: StatusEnum) {
     await updateRoomStatusApi(resourceId, status);
     message.success(status === 'ENABLED' ? '研修室已启用' : '研修室已停用');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '操作失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -256,8 +256,8 @@ async function handleDelete(resourceId: number) {
     await deleteRoomApi(resourceId);
     message.success('研修室已删除');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '删除失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 

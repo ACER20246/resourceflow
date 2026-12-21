@@ -59,8 +59,8 @@ async function loadSlots() {
       selectedDate.value,
     );
     slots.value = res.slots || [];
-  } catch (error) {
-    message.error('加载时间段失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   } finally {
     loading.value = false;
   }
@@ -140,8 +140,8 @@ async function handleSubmitBooking() {
       modalApi.close();
       emit('success');
     }
-  } catch (err: any) {
-    message.error(err?.message || '操作失败，请稍后重试');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   } finally {
     submitting.value = false;
   }
@@ -235,10 +235,10 @@ async function handleSubmitBooking() {
         <Empty v-else description="暂无可预约时段" class="my-6" />
       </Spin>
 
-      <!-- 预约备注 -->
-      <div v-if="selectedSlotId" class="mt-3">
+      <!-- 预约备注（后端候补接口不接收备注字段，仅预约时展示） -->
+      <div v-if="selectedSlot?.status === 'AVAILABLE'" class="mt-3">
         <div class="mb-1 text-xs font-medium text-foreground">
-          {{ selectedSlot?.status === 'AVAILABLE' ? '预约说明/研讨主题（选填）：' : '候补备注（选填）：' }}
+          预约说明/研讨主题（选填）：
         </div>
         <Input.TextArea
           v-model:value="remark"

@@ -2,7 +2,7 @@
 import type { ReservationItem, RoomItem } from '#/api';
 import type { WorkbenchProjectItem, WorkbenchQuickNavItem } from '@vben/common-ui';
 
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { WorkbenchProject, WorkbenchQuickNav } from '@vben/common-ui';
@@ -22,11 +22,13 @@ import {
   Space,
   Spin,
   Tag,
+  Tooltip,
 } from 'ant-design-vue';
 
 import {
   cancelReservationApi,
   checkInReservationApi,
+  completeReservationApi,
   getMyReservationsApi,
   getRoomsApi,
 } from '#/api';
@@ -74,9 +76,25 @@ async function handleCheckIn(reservationId: number) {
     loadUpcomingReservation();
     if (currentDetail.value && currentDetail.value.reservationId === reservationId) {
       currentDetail.value.checkedInAt = new Date().toISOString();
+      currentDetail.value.canCheckIn = false;
     }
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '签到失败，请稍后重试');
+    if (upcomingReservation.value && upcomingReservation.value.reservationId === reservationId) {
+      upcomingReservation.value.checkedInAt = new Date().toISOString();
+      upcomingReservation.value.canCheckIn = false;
+    }
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
+  }
+}
+
+async function handleComplete(reservationId: number) {
+  try {
+    await completeReservationApi(reservationId);
+    message.success('预约已标记为完成');
+    detailDrawerVisible.value = false;
+    loadUpcomingReservation();
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -86,8 +104,8 @@ async function handleCancel(reservationId: number) {
     message.success('预约已取消');
     detailDrawerVisible.value = false;
     loadUpcomingReservation();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '取消失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -127,45 +145,70 @@ async function loadHotRooms() {
   }
 }
 
-// 快捷功能导航
-const quickNavItems: WorkbenchQuickNavItem[] = [
-  {
-    color: '#006be6',
-    icon: 'lucide:door-open',
-    title: '研修空间',
-    url: '/room/browse',
-  },
-  {
-    color: '#3fb27f',
-    icon: 'lucide:calendar-clock',
-    title: '候补预约记录',
-    url: '/reservation/list',
-  },
-  {
-    color: '#e18525',
-    icon: 'lucide:list-ordered',
-    title: '候补队列',
-    url: '/reservation/waitlist',
-  },
-  {
-    color: '#13c2c2',
-    icon: 'lucide:clipboard-check',
-    title: '预约管理',
-    url: '/admin/reservation',
-  },
-  {
-    color: '#faad14',
-    icon: 'lucide:building-2',
-    title: '研修室管理',
-    url: '/admin/room',
-  },
-  {
-    color: '#722ed1',
-    icon: 'lucide:user',
-    title: '个人中心',
-    url: '/profile',
-  },
-];
+const isAdmin = computed(() => {
+  const role = (userStore.userInfo as { role?: string } | null)?.role;
+  const roles = [
+    ...(userStore.userRoles || []),
+    ...(userStore.userInfo?.roles || []),
+    ...(role ? [role] : []),
+  ];
+  return roles.some((r) => ['ADMIN', 'SUPER'].includes(String(r).toUpperCase()));
+});
+
+// 快捷功能导航（管理入口仅对管理员展示）
+const quickNavItems = computed<WorkbenchQuickNavItem[]>(() => {
+  const items: WorkbenchQuickNavItem[] = [
+    {
+      color: '#006be6',
+      icon: 'lucide:door-open',
+      title: '研修空间',
+      url: '/room/browse',
+    },
+    {
+      color: '#3fb27f',
+      icon: 'lucide:calendar-clock',
+      title: '候补预约记录',
+      url: '/reservation/list',
+    },
+    {
+      color: '#e18525',
+      icon: 'lucide:list-ordered',
+      title: '候补队列',
+      url: '/reservation/waitlist',
+    },
+    {
+      color: '#722ed1',
+      icon: 'lucide:bell',
+      title: '消息通知',
+      url: '/notifications/index',
+    },
+    {
+      color: '#13c2c2',
+      icon: 'lucide:user',
+      title: '个人中心',
+      url: '/profile',
+    },
+  ];
+  if (isAdmin.value) {
+    items.splice(
+      3,
+      0,
+      {
+        color: '#13c2c2',
+        icon: 'lucide:clipboard-check',
+        title: '预约管理',
+        url: '/admin/reservation',
+      },
+      {
+        color: '#faad14',
+        icon: 'lucide:building-2',
+        title: '研修室管理',
+        url: '/admin/room',
+      },
+    );
+  }
+  return items;
+});
 
 function navTo(nav: { url?: string; title: string }) {
   if (!nav.url) return;
@@ -253,13 +296,26 @@ onMounted(() => {
           </div>
 
           <Space class="shrink-0">
-            <Button
+            <Tooltip
               v-if="!upcomingReservation.checkedInAt"
-              type="primary"
-              @click="handleCheckIn(upcomingReservation.reservationId)"
+              :title="
+                upcomingReservation.canCheckIn
+                  ? ''
+                  : upcomingReservation.checkinDeadline
+                    ? `仅可在签到时间窗内打卡（截止：${upcomingReservation.checkinDeadline.replace('T', ' ').slice(0, 16)}）`
+                    : '当前不在可签到时间范围内'
+              "
             >
-              现场签到打卡
-            </Button>
+              <span class="inline-block">
+                <Button
+                  type="primary"
+                  :disabled="!upcomingReservation.canCheckIn"
+                  @click="handleCheckIn(upcomingReservation.reservationId)"
+                >
+                  现场签到打卡
+                </Button>
+              </span>
+            </Tooltip>
             <Button @click="handleOpenDetail(upcomingReservation)">
               查看详情
             </Button>
@@ -331,6 +387,14 @@ onMounted(() => {
               </span>
               <span v-else class="text-muted-foreground">-</span>
             </DescriptionsItem>
+            <DescriptionsItem
+              v-if="currentDetail.status === 'CONFIRMED' && !currentDetail.checkedInAt && currentDetail.checkinDeadline"
+              label="签到截止"
+            >
+              <span class="font-mono text-foreground">
+                {{ currentDetail.checkinDeadline.replace('T', ' ').slice(0, 16) }}
+              </span>
+            </DescriptionsItem>
             <DescriptionsItem label="申请时间">{{ currentDetail.createdAt }}</DescriptionsItem>
             <DescriptionsItem label="研讨用途说明">{{ currentDetail.remark || '无' }}</DescriptionsItem>
           </Descriptions>
@@ -339,13 +403,35 @@ onMounted(() => {
 
       <template #footer>
         <div v-if="currentDetail && currentDetail.status === 'CONFIRMED'" class="flex justify-end gap-2">
-          <Button
+          <Tooltip
             v-if="!currentDetail.checkedInAt"
-            type="primary"
-            @click="handleCheckIn(currentDetail.reservationId)"
+            :title="
+              currentDetail.canCheckIn
+                ? ''
+                : currentDetail.checkinDeadline
+                  ? `仅可在签到时间窗内打卡（截止：${currentDetail.checkinDeadline.replace('T', ' ').slice(0, 16)}）`
+                  : '当前不在可签到时间范围内'
+            "
           >
-            签到打卡
-          </Button>
+            <span class="inline-block">
+              <Button
+                type="primary"
+                :disabled="!currentDetail.canCheckIn"
+                @click="handleCheckIn(currentDetail.reservationId)"
+              >
+                签到打卡
+              </Button>
+            </span>
+          </Tooltip>
+          <Popconfirm
+            v-if="currentDetail.checkedInAt"
+            title="确认提前结束并完成本次预约吗？完成后名额不再回补。"
+            ok-text="确认完成"
+            cancel-text="取消"
+            @confirm="handleComplete(currentDetail.reservationId)"
+          >
+            <Button type="primary">完成预约</Button>
+          </Popconfirm>
           <Popconfirm
             title="确认取消该预约吗？取消后时段名额将自动顺延给候补队列。"
             ok-text="确认取消"

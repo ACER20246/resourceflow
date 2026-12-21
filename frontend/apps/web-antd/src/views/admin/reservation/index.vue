@@ -89,7 +89,7 @@ const [Grid, gridApi] = useVbenVxeGrid<ReservationItem>({
   gridOptions: {
     columns: [
       { field: 'reservationId', title: '预约ID', width: 90 },
-      { field: 'userName', title: '申请人', width: 100 },
+      { field: 'username', title: '申请人', width: 100 },
       { field: 'studentNumber', title: '学号/工号', width: 130 },
       { field: 'resourceName', title: '借用研修室', minWidth: 160 },
       { field: 'slotDate', title: '日期', width: 120 },
@@ -220,8 +220,8 @@ async function handleAdminCheckIn(reservationId: number) {
     await adminCheckInApi(reservationId);
     message.success('已完成人工代签到');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '代签到操作失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -230,8 +230,8 @@ async function handleAdminCancel(reservationId: number) {
     await adminCancelReservationApi(reservationId);
     message.success('已强制取消该笔预约并回补时段名额');
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '取消操作失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>

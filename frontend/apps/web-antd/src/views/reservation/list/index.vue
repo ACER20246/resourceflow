@@ -14,11 +14,13 @@ import {
   message,
   Popconfirm,
   Tag,
+  Tooltip,
 } from 'ant-design-vue';
 
 import {
   cancelReservationApi,
   checkInReservationApi,
+  completeReservationApi,
   getMyReservationsApi,
 } from '#/api';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -182,10 +184,22 @@ async function handleCheckIn(reservationId: number) {
     message.success('签到打卡成功！');
     if (currentRecord.value) {
       currentRecord.value.checkedInAt = new Date().toISOString();
+      currentRecord.value.canCheckIn = false;
     }
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '签到失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
+  }
+}
+
+async function handleComplete(reservationId: number) {
+  try {
+    await completeReservationApi(reservationId);
+    message.success('预约已标记为完成');
+    drawerVisible.value = false;
+    gridApi.reload();
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 
@@ -195,8 +209,8 @@ async function handleCancel(reservationId: number) {
     message.success('预约已取消');
     drawerVisible.value = false;
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '取消失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>
@@ -240,6 +254,14 @@ async function handleCancel(reservationId: number) {
               </span>
               <span v-else class="text-muted-foreground">-</span>
             </DescriptionsItem>
+            <DescriptionsItem
+              v-if="currentRecord.status === 'CONFIRMED' && !currentRecord.checkedInAt && currentRecord.checkinDeadline"
+              label="签到截止"
+            >
+              <span class="font-mono text-foreground">
+                {{ currentRecord.checkinDeadline.replace('T', ' ').slice(0, 16) }}
+              </span>
+            </DescriptionsItem>
             <DescriptionsItem label="申请时间">{{ currentRecord.createdAt }}</DescriptionsItem>
             <DescriptionsItem label="研讨说明">{{ currentRecord.remark || '无' }}</DescriptionsItem>
           </Descriptions>
@@ -248,13 +270,35 @@ async function handleCancel(reservationId: number) {
 
       <template #footer>
         <div v-if="currentRecord && currentRecord.status === 'CONFIRMED'" class="flex justify-end gap-2">
-          <Button
+          <Tooltip
             v-if="!currentRecord.checkedInAt"
-            type="primary"
-            @click="handleCheckIn(currentRecord.reservationId)"
+            :title="
+              currentRecord.canCheckIn
+                ? ''
+                : currentRecord.checkinDeadline
+                  ? `仅可在签到时间窗内打卡（截止：${currentRecord.checkinDeadline.replace('T', ' ').slice(0, 16)}）`
+                  : '当前不在可签到时间范围内'
+            "
           >
-            现场签到打卡
-          </Button>
+            <span class="inline-block">
+              <Button
+                type="primary"
+                :disabled="!currentRecord.canCheckIn"
+                @click="handleCheckIn(currentRecord.reservationId)"
+              >
+                现场签到打卡
+              </Button>
+            </span>
+          </Tooltip>
+          <Popconfirm
+            v-if="currentRecord.checkedInAt"
+            title="确认提前结束并完成本次预约吗？完成后名额不再回补。"
+            ok-text="确认完成"
+            cancel-text="取消"
+            @confirm="handleComplete(currentRecord.reservationId)"
+          >
+            <Button type="primary">完成预约</Button>
+          </Popconfirm>
           <Popconfirm
             title="确认取消该预约吗？取消后时段名额将自动顺延给候补队列。"
             ok-text="确认取消"

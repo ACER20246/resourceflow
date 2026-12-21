@@ -178,8 +178,8 @@ async function handleCancel(waitlistId: number) {
     message.success('已取消候补排队');
     drawerVisible.value = false;
     gridApi.reload();
-  } catch (err: unknown) {
-    message.error((err as Error)?.message || '取消候补失败');
+  } catch {
+    // 错误提示由全局响应拦截器统一处理
   }
 }
 </script>

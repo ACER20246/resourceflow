@@ -8,7 +8,7 @@ import { useVbenModal } from '@vben/common-ui';
 import { message } from 'ant-design-vue';
 
 import { createCategoryApi, updateCategoryApi } from '#/api';
-import { useVbenForm } from '#/adapter/form';
+import { useVbenForm, z } from '#/adapter/form';
 
 const emit = defineEmits<{
   (e: 'success'): void;
@@ -28,23 +28,32 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Input',
       componentProps: {
-        maxlength: 50,
+        maxlength: 16,
         placeholder: '如：小型讨论室',
       },
       fieldName: 'name',
       label: '分类名称',
-      rules: 'required',
+      rules: z
+        .string()
+        .trim()
+        .min(1, { message: '请输入分类名称' })
+        .max(16, { message: '分类名称长度不能超过 16 个字符' }),
     },
     {
       component: 'Textarea',
       componentProps: {
-        maxlength: 200,
+        maxlength: 128,
         placeholder: '描述该分类的适用场景及容量规格',
         rows: 3,
         showCount: true,
       },
       fieldName: 'description',
       label: '分类说明',
+      rules: z
+        .string()
+        .max(128, { message: '分类说明长度不能超过 128 个字符' })
+        .optional()
+        .or(z.literal('')),
     },
   ],
   showDefaultActions: false,
@@ -69,8 +78,8 @@ const [Modal, modalApi] = useVbenModal({
       }
       modalApi.close();
       emit('success');
-    } catch (error: unknown) {
-      message.error((error as Error)?.message || '保存失败');
+    } catch {
+      // 错误提示由全局响应拦截器统一处理
     } finally {
       modalApi.setState({ confirmLoading: false });
     }

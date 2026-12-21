@@ -26,10 +26,18 @@
 
 ### 并发与可靠性设计
 - **单时段排他独占**：通过 `reservation.active_key` 仅在 `CONFIRMED` 时写入 `slot_id`，在物理层由唯一索引杜绝同一时段的第二笔有效预约
-- **Redis 前置闸门 + Lua 原子释放**：短期抢占锁配合 owner 校验释放，Redis 故障时自动降级为数据库兜底
-- **幂等与防重**：基于 `requestId` 实现预约与候补接口幂等；校验同一用户同时段重叠冲突
+- **Redis 前置闸门 + Lua 原子准入/释放**：一次 Lua 脚本完成幂等判定、已满拦截与短期抢占，释放时按 owner 校验；Redis 故障时自动降级为数据库兜底
+- **幂等与防重**：基于 `requestId` 实现预约与候补接口幂等；校验同一用户同时段重叠冲突；登录接口支持按 IP 与用户名限流
+- **Outbox 事务消息与站内通知**：候补递补与超时过期同事务写入 `outbox_event`，由 `OutboxRelayTask`（每 3 秒）异步幂等投递至 `user_notification`
+- **异步审计隔离**：通过 `@AuditLog` 切面与有界线程池 `auditExecutor` 异步写入 `operation_log`，峰值拒绝不反压核心预约链路
 - **状态机与定时收敛**：统一的状态流转校验，定时任务自动清理超时未签到与已结束的预约及过期候补
 - **可观测性**：统一接口响应包装与全链路 `traceId` 日志追踪，集成 Spring Boot Actuator 健康检查
+
+### 压测核心结论（单机 HikariCP=20）
+- **满员冲刷（30 并发 × 60s）**：开启 Redis Lua 闸门后 QPS **333 → 2,741（8.23×）**、P95 **135ms → 17ms（↓87.4%）**、P99 **185ms → 30ms（↓83.8%）**，0 个 5xx
+- **瞬时抢约（30 并发屏障）**：P95 **1625ms → 79ms（↓95.1%）**，0 超卖、0 个 5xx；Redis 宕机态仍保证 **0 超卖、0 个 5xx**
+- **稳态闭环（50 并发 × 5min）**：创建 **497.8 TPS** + 取消 **497.8 TPS** ≈ **995.6 写 TPS**（`confirmed_cnt == reserved_sum`）；已通过 `SHOW ENGINE INNODB STATUS` 定位 `0.001%` 死锁根因
+- **候补递补 & Outbox**：20 并发取消 **20/20 成功**、`outbox_event` 20 条全 `SENT`、`user_notification` 20 条无 `"null"`
 
 ---
 
@@ -148,7 +156,7 @@ cd backend
 mvn spring-boot:run "-Dspring-boot.run.profiles=dev"
 ```
 
-- 默认端口 `8080`（必须显式指定 `dev`，因为主配置默认激活 `prod`）
+- 默认端口 `8080`（启动时请显式指定 `dev`，部署环境使用 `prod`）
 - Swagger UI：`http://localhost:8080/swagger-ui/index.html`
 - Knife4j：`http://localhost:8080/doc.html`
 
@@ -164,28 +172,44 @@ Vite 开发服务器会自动将 `/api` 请求代理到 `http://localhost:8080`�
 
 ---
 
+## 核心配置项（后端）
+
+| 配置 | 默认 / 说明 |
+|---|---|
+| `resourceflow.reservation.redis.enabled` | `true`（Redis 前置闸门总开关，关闭后直连 DB） |
+| `resourceflow.reservation.redis.claim-ttl-seconds` | `10`（短期抢占锁 TTL，结束按 owner 释放） |
+| `resourceflow.reservation.redis.full-ttl-seconds` | `300`（已满标记 TTL；生产按需可调回 `60`） |
+| `resourceflow.rate-limit.enabled` | 登录防爆破限流开关（**生产上线前务必确保为 `true`**） |
+| `resourceflow.scheduling.enabled` | 定时任务开关（跑并发单测时建议设为 `false`） |
+| `spring.data.redis.timeout` | `500ms`（Redis 超时后触发 Fail-Open 降级） |
+
+> 注：本机使用种子数据后可通过 `POST /api/admin/slots/generate`（管理员）一键补齐未来时段。
+
+---
+
 ## 测试
 
 ```bash
 cd backend
 
 # 运行单元测试（不依赖 MySQL 与 Redis）
-mvn "-Dtest=!ReservationConcurrencyTest,!LuaScriptSmokeTest" test
+mvn "-Dtest=!ReservationConcurrencyTest,!LuaScriptSmokeTest,!PromotionOutboxIntegrationTest" test
 
 # 运行全部测试（需要本机 resourceflow_test 库与 Redis db 2）
 mvn test
 ```
 
-JMeter 并发正确性与吞吐量压测脚本及报告位于 `backend/src/test/jmeter/`。
+完整并发单测明细、JMeter 压测数据、排障踩坑与死锁根因复盘见 [测试与压测报告](backend/docs/testing.md)。
 
 ---
 
 ## 更多文档
 
-- [后端模块说明](backend/README.md)
-- [接口文档](backend/docs/api.md)
-- [数据库设计与并发控制](backend/docs/er.md)
-- [本机开发与测试指南](backend/docs/development.md)
+项目精简为 3 份核心文档：
+
+- [接口文档](backend/docs/api.md) — REST 接口契约、错误码、VO 与定时任务
+- [数据库设计与并发控制](backend/docs/er.md) — 9 张表 ER 图、约束索引、锁序与事务设计
+- [测试与压测报告](backend/docs/testing.md) — 自动化测试、并发验收与 JMeter 压测证据
 
 ---
 
