@@ -11,16 +11,15 @@ resourceflow:
     port: ${REDIS_PORT:6379}
     database: ${REDIS_DATABASE:0}
 
-# 生产默认不公开接口文档；确需内网调试时显式打开。
 springdoc:
   api-docs:
     enabled: ${SPRINGDOC_ENABLED:false}
   swagger-ui:
     enabled: ${SPRINGDOC_ENABLED:false}
 
-#  knife4j 生产环境打开
+# knife4j 跟随 SPRINGDOC_ENABLED 开关，避免 springdoc 关闭时启动报错
 knife4j:
-  enable: true
+  enable: ${SPRINGDOC_ENABLED:false}
   production: true
 
 #  HikariCP 连接池配置
