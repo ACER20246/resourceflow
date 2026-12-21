@@ -74,6 +74,12 @@ mvn test
 
 执行时间：2026-12-20｜运行方式：`java -jar` + `--spring.profiles.active=test`（`resourceflow_test` + Redis `db 2`）｜HikariCP：`maximum-pool-size=20`、`connection-timeout=3000ms`（对齐 `application-prod.yml`）｜`full-ttl-seconds=300`、`redis.timeout=500ms`｜统计方式：全量 `.jtl` 精确排序计算 P50 / P95 / P99（不使用 HTML 报告 2 万滑动窗口估算）；场景 2 剔除前 15s ramp-up。
 
+> **原始数据与核验**：为避免仓库体积膨胀，原始 `.jtl`（未压缩约 100 MB）已从工作区移除，仅保留可复现的 `.jmx`（已改为相对路径）、`scripts/*.py` 与 `analyze_jtl.py`。原始 `.jtl` 归档包如下（上传 GitHub Release 后替换下方占位链接即可）：
+> - 归档文件：`jmeter-jtl-2026-12-20.zip`（`6.7 MB`，含 `test1`~`test5` 全部 9 份 `.jtl`，不含任何 JWT `tokens_*.csv`）
+> - SHA256：`B6DCF35DA3C9884B268368D634E6D984CCD3CC9EF55E7DA7542F03D3BA22EABD`
+> - Release 链接：`<待上传 GitHub Release 后填入>`
+> - 复核方式：解压至 `backend/src/test/jmeter/` 后运行 `python analyze_jtl.py <jtl路径>` 即可核对下表统计指标。
+
 | 场景 | 文件 | 组别 | 样本数 / 有效时长 | QPS / TPS | Avg | P50 | P95 | P99 | Max | 状态码与错误 |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
 | **1A** 瞬时抢约（30 并发屏障） | `test1/s1a_off.jtl` | 关闸门 | 30 / 1.64s | 18.34 | 1540.70ms | 1519ms | 1625ms | 1636ms | 1636ms | `200=1, 409=29, 5xx=0` |

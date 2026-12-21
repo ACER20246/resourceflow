@@ -28,7 +28,8 @@
             <stringProp name="cacheKey">true</stringProp>
             <stringProp name="filename"></stringProp>
             <stringProp name="parameters"></stringProp>
-            <stringProp name="script">def lines = new File(&quot;C:/Users/22505/Desktop/resourceflow/backend/src/test/jmeter/test3/s2_binding.csv&quot;).readLines(&quot;UTF-8&quot;)
+            <stringProp name="script">def baseDir = org.apache.jmeter.services.FileServer.getFileServer().getBaseDir()
+def lines = new File(baseDir, &quot;s2_binding.csv&quot;).readLines(&quot;UTF-8&quot;)
 def parts = lines[ctx.getThreadNum()].split(&quot;,&quot;)
 vars.put(&quot;resourceId&quot;, parts[0].trim())
 vars.put(&quot;slotId&quot;, parts[1].trim())
