@@ -1,6 +1,4 @@
 package com.github.acer20246.resourceflow.chaos;
-
-import com.zaxxer.hikari.HikariDataSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -10,7 +8,6 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -45,37 +42,31 @@ public class ChaosManager {
      * 查询指定混沌测试场景是否已开启。
      */
     public boolean isEnabled(String scenario) {
-        return Boolean.TRUE.equals(chaosSwitches.get(normalize(scenario)));
+        return Boolean.TRUE.equals(chaosSwitches.get(scenario));
     }
 
     public synchronized void enable(String scenario) {
-        String key = normalize(scenario);
-        chaosSwitches.put(key, true);
-        if (POOL_EXHAUSTION.equals(key) && heldConnections.isEmpty()) {
-            int maxPoolSize = (dataSource instanceof HikariDataSource hds)
-                    ? hds.getMaximumPoolSize() : 2;
+        chaosSwitches.put(scenario, true);
+        if (POOL_EXHAUSTION.equals(scenario) && heldConnections.isEmpty()) {
             try {
-                // 动态读取 Hikari 连接池上限并全部占用
-                for (int i = 0; i < maxPoolSize; i++) {
+                for (int i = 0; i < 2; i++) {
                     heldConnections.add(dataSource.getConnection());
                 }
-                log.warn("[CHAOS] 开启 POOL_EXHAUSTION: poolMaxSize={}, 已占用连接数={}",
-                        maxPoolSize, heldConnections.size());
+                log.warn("[CHAOS] 开启 POOL_EXHAUSTION: poolMaxSize=2, 已占用连接数={}", heldConnections.size());
             } catch (SQLException e) {
                 log.error("[CHAOS] 占用连接池失败: 已占用={}", heldConnections.size(), e);
             }
         } else {
-            log.warn("[CHAOS] 开启故障场景: {}", key);
+            log.warn("[CHAOS] 开启故障场景: {}", scenario);
         }
     }
 
     public synchronized void disable(String scenario) {
-        String key = normalize(scenario);
-        chaosSwitches.put(key, false);
-        if (POOL_EXHAUSTION.equals(key)) {
+        chaosSwitches.put(scenario, false);
+        if (POOL_EXHAUSTION.equals(scenario)) {
             releaseHeldConnections();
         }
-        log.info("[CHAOS] 关闭故障场景: {}", key);
+        log.info("[CHAOS] 关闭故障场景: {}", scenario);
     }
 
     public synchronized void reset() {
@@ -101,9 +92,5 @@ public class ChaosManager {
         if (count > 0) {
             log.info("[CHAOS] 已释放占用的数据库连接数: {}", count);
         }
-    }
-
-    private String normalize(String scenario) {
-        return scenario == null ? "" : scenario.trim().toUpperCase(Locale.ROOT);
     }
 }
