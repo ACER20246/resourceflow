@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.common.filter;
 
+import com.github.acer20246.resourceflow.chaos.ChaosManager;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.utils.JwtUtils;
 import com.github.acer20246.resourceflow.entity.User;
@@ -33,6 +34,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtils jwtUtils;
     private final UserMapper userMapper;
+    private final ChaosManager chaosManager;
 
     /**
      * 解析 {@code Authorization: Bearer} 请求头并建立当前请求的安全认证上下文。
@@ -70,6 +72,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         try {
+            if (chaosManager.isEnabled(ChaosManager.AUTH_FAILURE)) {
+                throw new io.jsonwebtoken.security.SignatureException(
+                        "JWT signature does not match locally computed signature");
+            }
             Claims claims = jwtUtils.parseJWT(token);
             String subject = claims.getSubject();
             String role = claims.get("role", String.class);
@@ -94,7 +100,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         } catch (Exception e) {
-            log.debug("JWT 验证失败，path={}", request.getRequestURI());
+            log.warn("JWT 验证失败，path={}, errorType={}, message={}",
+                    request.getRequestURI(), e.getClass().getSimpleName(), e.getMessage());
             SecurityContextHolder.clearContext();
         }
 

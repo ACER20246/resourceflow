@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.task;
 
+import com.github.acer20246.resourceflow.chaos.ChaosManager;
 import com.github.acer20246.resourceflow.entity.OutboxEvent;
 import com.github.acer20246.resourceflow.entity.UserNotification;
 import com.github.acer20246.resourceflow.mapper.OutboxEventMapper;
@@ -37,6 +38,7 @@ public class OutboxRelayTask {
     private final UserNotificationMapper notificationMapper;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final ChaosManager chaosManager;
 
     /**
      * 周期性将 Outbox 中的事件转发到通知表。
@@ -85,6 +87,9 @@ public class OutboxRelayTask {
     }
 
     private void deliver(OutboxEvent event, Map<String, Object> payload) {
+        if (chaosManager.isEnabled(ChaosManager.OUTBOX_BACKLOG)) {
+            throw new IllegalStateException("通知下游通道异常，Outbox 投递失败: eventKey=" + event.getEventKey());
+        }
         Long userId = payload.get("userId") instanceof Number n ? n.longValue() : null;
         if(userId == null) throw new IllegalArgumentException("缺少 userId");
 

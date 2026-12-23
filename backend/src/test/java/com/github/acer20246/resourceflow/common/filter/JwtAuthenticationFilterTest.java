@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.common.filter;
 
+import com.github.acer20246.resourceflow.chaos.ChaosManager;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.utils.JwtUtils;
 import com.github.acer20246.resourceflow.entity.User;
@@ -28,13 +29,15 @@ class JwtAuthenticationFilterTest {
     @Mock
     private UserMapper userMapper;
     @Mock
+    private ChaosManager chaosManager;
+    @Mock
     private Claims claims;
 
     private JwtAuthenticationFilter filter;
 
     @BeforeEach
     void setUp() {
-        filter = new JwtAuthenticationFilter(jwtUtils, userMapper);
+        filter = new JwtAuthenticationFilter(jwtUtils, userMapper, chaosManager);
     }
 
     @AfterEach

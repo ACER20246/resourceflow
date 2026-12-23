@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.service;
 
+import com.github.acer20246.resourceflow.chaos.ChaosManager;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,14 +42,17 @@ public class ReservationGuard {
     private final StringRedisTemplate redis;
     private final DefaultRedisScript<Long> compareAndDeleteScript;
     private final DefaultRedisScript<String> enterScript;
+    private final ChaosManager chaosManager;
 
     public ReservationGuard(
             StringRedisTemplate redis,
             @Qualifier("slotScript") DefaultRedisScript<Long> compareAndDeleteScript,
-            @Qualifier("reservationEnterScript") DefaultRedisScript<String> enterScript) {
+            @Qualifier("reservationEnterScript") DefaultRedisScript<String> enterScript,
+            ChaosManager chaosManager) {
         this.redis = redis;
         this.compareAndDeleteScript = compareAndDeleteScript;
         this.enterScript = enterScript;
+        this.chaosManager = chaosManager;
     }
 
     /** 进入预约链路的统一状态。 */
@@ -120,8 +124,13 @@ public class ReservationGuard {
             return EnterOutcome.degraded();
         }
         try {
+            if (chaosManager.isEnabled(ChaosManager.REDIS_TIMEOUT)) {
+                throw new org.springframework.data.redis.RedisSystemException(
+                        "Redis command timed out",
+                        new io.lettuce.core.RedisCommandTimeoutException("Command timed out after 2000ms"));
+            }
             String result = redis.execute(enterScript, List.of(idemKey, fullKey, claimKey), token,
-                                            String.valueOf(processingTtlSeconds), String.valueOf(claimTtlSeconds));
+                    String.valueOf(processingTtlSeconds), String.valueOf(claimTtlSeconds));
             if (result == null) {
                 log.warn("准入脚本返回 null，降级放行: idemKey={}, fullKey={}, claimKey={}", idemKey, fullKey, claimKey);
                 return EnterOutcome.degraded();

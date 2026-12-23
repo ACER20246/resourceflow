@@ -55,7 +55,6 @@ public class ReservationServiceImpl implements ReservationService {
     @Value("${resourceflow.reservation.check-in-grace-minutes:15}")
     private long checkInGraceMinutes;
     private final ReservationMapper reservationMapper;
-    private final ResourceMapper resourceMapper;
     private final ResourceSlotMapper resourceSlotMapper;
     private final ReservationTxService reservationTxService;
     private final ReservationGuard guard;

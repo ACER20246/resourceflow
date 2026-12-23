@@ -2,6 +2,7 @@ package com.github.acer20246.resourceflow.service.impl;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.github.acer20246.resourceflow.chaos.ChaosManager;
 import com.github.acer20246.resourceflow.common.enums.ErrorCode;
 import com.github.acer20246.resourceflow.common.enums.Status;
 import com.github.acer20246.resourceflow.common.exception.BusinessException;
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,9 +33,15 @@ import java.util.List;
 public class ResourceServiceImpl implements ResourceService {
     private final ResourceMapper resourceMapper;
     private final CategoryMapper categoryMapper;
+    private final ChaosManager chaosManager;
+    private final JdbcTemplate jdbcTemplate;
 
     @Override
     public PageResult<ResourceVO> listResources(ResourcePageQueryDTO queryDTO) {
+        long start = System.currentTimeMillis();
+        if (chaosManager.isEnabled(ChaosManager.SLOW_SQL)) {
+            jdbcTemplate.execute("SELECT SLEEP(3)");
+        }
         log.info("获取资源列表");
         ResourcePageQueryDTO query = queryDTO == null ? new ResourcePageQueryDTO() : queryDTO;
         long pageNum = query.getPage() == null || query.getPage() < 1 ? 1 : query.getPage();
@@ -43,6 +51,10 @@ public class ResourceServiceImpl implements ResourceService {
         IPage<ResourceVO> resultPage = resourceMapper.listResources(
                 page, query.getCategoryId(), name == null || name.isBlank() ? null : name, query.getStatus());
         List<ResourceVO> records = resultPage.getRecords() == null ? List.of() : resultPage.getRecords();
+        long costMs = System.currentTimeMillis() - start;
+        if (costMs > 1000) {
+            log.warn("检测到慢SQL查询: method=ResourceServiceImpl.listResources, table=resource, costMs={}ms", costMs);
+        }
         return new PageResult<>(records, page.getCurrent(), page.getSize(), resultPage.getTotal());
     }
 

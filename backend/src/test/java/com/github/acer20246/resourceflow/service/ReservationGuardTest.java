@@ -1,5 +1,6 @@
 package com.github.acer20246.resourceflow.service;
 
+import com.github.acer20246.resourceflow.chaos.ChaosManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,11 +31,13 @@ class ReservationGuardTest {
     DefaultRedisScript<Long> compareAndDeleteScript;
     @Mock
     DefaultRedisScript<String> enterScript;
+    @Mock
+    ChaosManager chaosManager;
     ReservationGuard guard;
 
     @BeforeEach
     void setUp() {
-        guard = new ReservationGuard(redis, compareAndDeleteScript, enterScript);
+        guard = new ReservationGuard(redis, compareAndDeleteScript, enterScript, chaosManager);
         ReflectionTestUtils.setField(guard, "enabled", true);
         ReflectionTestUtils.setField(guard, "processingTtlSeconds", 60L);
         ReflectionTestUtils.setField(guard, "claimTtlSeconds", 10L);
